@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import type { UseTowerStateReturn } from '@/lib/hooks/useTowerState';
 import type {
   TowerState, TowerNode, TowerMember, Vec2,
-  MemberKind, MaterialDefinition,
+  MemberKind, MaterialDefinition, SolverResult,
 } from '@/lib/engines/towerModel';
 import {
   GRID_PX, CANVAS_W, CANVAS_H, GROUND_SVG_Y, ORIGIN_SVG_X,
@@ -21,6 +21,7 @@ import {
   memberLengthM, braceAngleDeg, isBraceValid, memberCostCalc, totalCost,
   detectUnstableStories,
 } from '@/lib/engines/trussHelpers';
+import { solve, applyWindLoad } from '@/lib/engines/trussEngine';
 
 // Re-export for CandyTower.tsx header cost badge
 export { totalCost };
@@ -113,23 +114,58 @@ type Mode =
   | { kind: 'endpoint-drag'; memberId: string; which: 'A' | 'B'; snapNew: Vec2; valid: boolean; err: string }
   | { kind: 'selected'; memberId: string };
 
+// ─── Utilization colour scale ─────────────────────────────────────────────────
+
+/**
+ * Returns a colour for a member based on its structural utilization (0–1+).
+ * Falls back to the material colour when no solver result is available.
+ */
+function utilizationColor(util: number | undefined, matColor: string): string {
+  if (util === undefined) return matColor;
+  if (util <= 0) return matColor;          // no significant load — show material colour
+  if (util < 0.5)  return '#06A77D';      // green  — safe
+  if (util < 0.8)  return '#FFBE0B';      // yellow — moderate
+  if (util < 1.0)  return '#FF6B35';      // orange — high
+  return '#E63946';                        // red    — failed / over capacity
+}
+
 // ─── Main component ──────────────────────────────────────────────────────────
 
 interface TrussCanvasProps {
   towerHook: UseTowerStateReturn;
+  /** Called whenever the solver produces a new result (or null when the structure is empty/cleared). */
+  onSolverResult?: (result: SolverResult | null) => void;
 }
 
-export default function TrussCanvas({ towerHook }: TrussCanvasProps) {
+export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasProps) {
   const { state, dispatch, undo, redo, canUndo, canRedo } = towerHook;
   const svgRef = useRef<SVGSVGElement>(null);
   const [mode, setMode] = useState<Mode>({ kind: 'idle' });
   const [errMsg, setErrMsg] = useState('');
   const [kbCursor, setKbCursor] = useState<Vec2 | null>(null);
   const [kbPart, setKbPart] = useState<PartDef | null>(null);
+  const [windForce, setWindForce] = useState(2000); // N, default 2 kN
 
   // Computed
   const cost = useMemo(() => totalCost(state), [state]);
   const unstable = useMemo(() => detectUnstableStories(state), [state]);
+
+  /** Real truss solver result — recomputed on every state or wind-force change. */
+  const solverResult = useMemo<SolverResult | null>(() => {
+    const activeMembers = state.members.filter(m => m.active && !m.isGhost);
+    if (activeMembers.length === 0) return null;
+    try {
+      const loaded = applyWindLoad(state, windForce);
+      return solve(loaded);
+    } catch {
+      return null;
+    }
+  }, [state, windForce]);
+
+  // Always notify parent when solver result changes — including null (empty/cleared structure)
+  useEffect(() => {
+    if (onSolverResult) onSolverResult(solverResult);
+  }, [solverResult, onSolverResult]);
   const selectedMember = mode.kind === 'selected'
     ? state.members.find(m => m.id === mode.memberId) ?? null
     : null;
@@ -403,7 +439,8 @@ export default function TrussCanvas({ towerHook }: TrussCanvasProps) {
   // ── Render helpers ──────────────────────────────────────────────────────
 
   function memberColor(m: TowerMember): string {
-    return MAT_COLORS[m.materialId] ?? '#888';
+    const result = solverResult?.members?.[m.id];
+    return utilizationColor(result?.utilization, MAT_COLORS[m.materialId] ?? '#888');
   }
 
   function renderGrid() {
@@ -586,8 +623,31 @@ export default function TrussCanvas({ towerHook }: TrussCanvasProps) {
         <Button size="sm" variant="outline" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">↩ Undo</Button>
         <Button size="sm" variant="outline" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↪ Redo</Button>
         <Button size="sm" variant="outline" onClick={towerHook.reset}>🗑 Clear All</Button>
-        <div className="ml-auto flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">Total Cost:</span>
+        {/* Wind load slider */}
+        <div className="flex items-center gap-2 ml-auto">
+          <span className="text-xs text-muted-foreground">🌬 Wind:</span>
+          <input
+            type="range" min={0} max={5000} step={100}
+            value={windForce}
+            onChange={e => setWindForce(Number(e.target.value))}
+            className="w-24 accent-blue-500"
+            title="Applied horizontal wind force (N)"
+          />
+          <span className="text-xs font-mono w-14">{(windForce / 1000).toFixed(1)} kN</span>
+        </div>
+        {/* Solver SF badge */}
+        {solverResult && (
+          <Badge
+            variant="secondary"
+            className="font-mono font-bold text-base"
+            style={{ backgroundColor: solverResult.isMechanism ? '#FEE2E2' : solverResult.safetyFactor < 1 ? '#FFEDD5' : solverResult.safetyFactor < 1.5 ? '#FEF9C3' : '#DCFCE7' }}
+            data-testid="canvas-sf"
+          >
+            SF {solverResult.isMechanism ? '💀 MECH' : solverResult.safetyFactor.toFixed(2)}
+          </Badge>
+        )}
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-muted-foreground">Cost:</span>
           <Badge variant="secondary" className="font-mono font-bold text-base" data-testid="canvas-cost">
             ${cost.toFixed(0)}
           </Badge>
@@ -715,7 +775,34 @@ export default function TrussCanvas({ towerHook }: TrussCanvasProps) {
               <span className="text-gray-500">Layers</span>
               <span className="font-mono">{inspectorData.m.layers}</span>
               <span className="text-gray-500">Utilization</span>
-              <span className="font-mono text-gray-400">— (solver pending)</span>
+              {(() => {
+                const mr = solverResult?.members?.[inspectorData.m.id];
+                if (!mr) return <span className="font-mono text-gray-400">— (no load)</span>;
+                const pct = (mr.utilization * 100).toFixed(0);
+                const col = utilizationColor(mr.utilization, '#888');
+                const label = mr.hasBuckled ? '💥 buckled' : mr.utilization >= 1 ? '🔴 failed' : mr.utilization >= 0.8 ? '🟠 high' : mr.utilization >= 0.5 ? '🟡 moderate' : '🟢 safe';
+                return (
+                  <span className="font-mono font-bold" style={{ color: col }}>
+                    {pct}% {label}
+                  </span>
+                );
+              })()}
+              {solverResult?.members?.[inspectorData.m.id] && (
+                <>
+                  <span className="text-gray-500">Axial force</span>
+                  <span className="font-mono">
+                    {(() => {
+                      const mr = solverResult!.members[inspectorData.m.id];
+                      const kN = (mr.axialForce / 1000).toFixed(2);
+                      return mr.axialForce > 0 ? `${kN} kN tension` : `${Math.abs(Number(kN)).toFixed(2)} kN compression`;
+                    })()}
+                  </span>
+                  <span className="text-gray-500">Safety factor</span>
+                  <span className="font-mono font-bold">
+                    {solverResult!.members[inspectorData.m.id].safetyFactor.toFixed(2)}
+                  </span>
+                </>
+              )}
               <span className="text-gray-500">Cost</span>
               <span className="font-mono font-bold text-green-700">${inspectorData.mCost.toFixed(2)}</span>
             </div>
