@@ -1,0 +1,798 @@
+/**
+ * TrussCanvas — Interactive SVG drag-and-drop tower construction workspace.
+ * Replaces the slider-only Build tab for the Candy Tower project.
+ *
+ * Grid coordinate system:
+ *   Model coords: x in metres, origin at tower base centre; y = 0 is ground.
+ *   SVG coords: derived by modelToSVG(). Y increases downward.
+ */
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import type { UseTowerStateReturn } from '@/lib/hooks/useTowerState';
+import type {
+  TowerState, TowerNode, TowerMember, Vec2,
+  MemberKind, MaterialDefinition,
+} from '@/lib/engines/towerModel';
+import {
+  GRID_PX, CANVAS_W, CANVAS_H, GROUND_SVG_Y, ORIGIN_SVG_X,
+  GRID_X_MIN, GRID_X_MAX, GRID_Y_MIN, GRID_Y_MAX,
+  modelToSVG, svgToModel, snapToGrid, clientToSVGGrid, posEq,
+  memberLengthM, braceAngleDeg, isBraceValid, memberCostCalc, totalCost,
+  detectUnstableStories,
+} from '@/lib/engines/trussHelpers';
+
+// Re-export for CandyTower.tsx header cost badge
+export { totalCost };
+
+// ─── State helpers ───────────────────────────────────────────────────────────
+
+function genId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function findNodeAt(state: TowerState, pos: Vec2): TowerNode | undefined {
+  return state.nodes.find(n => posEq(n.pos, pos));
+}
+
+function ensureNode(state: TowerState, pos: Vec2): [TowerNode, TowerState] {
+  const existing = findNodeAt(state, pos);
+  if (existing) return [existing, state];
+  const node: TowerNode = { id: `n-${genId()}`, pos, fx: 0, fy: 0 };
+  return [node, { ...state, nodes: [...state.nodes, node] }];
+}
+
+function buildMember(
+  nodeA: TowerNode, nodeB: TowerNode, kind: MemberKind, mat: MaterialDefinition,
+): TowerMember {
+  const area = 0.04;
+  return {
+    id: `m-${genId()}`,
+    nodeAId: nodeA.id, nodeBId: nodeB.id, kind,
+    area,
+    modulus: mat.modulus,
+    tensileCapacity: mat.tensileStrength * area,
+    compressiveCapacity: mat.compressiveStrength * area,
+    layers: 1, materialId: mat.id,
+    costPerMetre: mat.costPerMetrePerLayer,
+    active: true, isGhost: false,
+  };
+}
+
+/** Remove nodes that have no remaining active members. */
+function pruneUnusedNodes(state: TowerState): TowerState {
+  const usedIds = new Set<string>();
+  state.members.filter(m => !m.isGhost).forEach(m => {
+    usedIds.add(m.nodeAId);
+    usedIds.add(m.nodeBId);
+  });
+  // Always keep support nodes
+  state.supports.forEach(s => usedIds.add(s.nodeId));
+  return { ...state, nodes: state.nodes.filter(n => usedIds.has(n.id)) };
+}
+
+// ─── Part definitions ────────────────────────────────────────────────────────
+
+interface PartDef {
+  kind: MemberKind;
+  label: string;
+  emoji: string;
+  description: string;
+  /** [dx, dy] of nodeB relative to placement snap point (nodeA). */
+  dxDy: [number, number];
+  defaultMaterialId: string;
+}
+
+const PART_DEFS: PartDef[] = [
+  { kind: 'column',         label: 'Column',       emoji: '🍬', description: 'Vertical candy cane column',      dxDy: [0, 1],  defaultMaterialId: 'candy-cane'  },
+  { kind: 'beam',           label: 'Beam',         emoji: '🍫', description: 'Horizontal chocolate beam',       dxDy: [1, 0],  defaultMaterialId: 'chocolate'   },
+  { kind: 'diagonal-left',  label: 'Brace /',      emoji: '🍭', description: 'Left-rising diagonal brace (45°–80°)', dxDy: [1, 1],  defaultMaterialId: 'candy-cane'  },
+  { kind: 'diagonal-right', label: 'Brace \\',     emoji: '🍭', description: 'Right-rising diagonal brace',    dxDy: [-1, 1], defaultMaterialId: 'candy-cane'  },
+  { kind: 'floor',          label: 'Floor',        emoji: '🧁', description: 'Floor platform',                  dxDy: [1, 0],  defaultMaterialId: 'chocolate'   },
+  { kind: 'foundation',     label: 'Foundation',   emoji: '🏗️', description: 'Ground foundation block',        dxDy: [1, 0],  defaultMaterialId: 'chocolate'   },
+];
+
+// Material colors
+const MAT_COLORS: Record<string, string> = {
+  'candy-cane':  '#FF6B9D',
+  'chocolate':   '#7B4F2A',
+  'marshmallow': '#F0E6D3',
+  'gummy-bear':  '#FF9F1C',
+};
+
+const KIND_STROKE: Record<MemberKind, number> = {
+  column: 5, beam: 5, 'diagonal-left': 4, 'diagonal-right': 4,
+  floor: 6, foundation: 8,
+};
+
+// ─── Mode discriminated union ─────────────────────────────────────────────────
+
+type Mode =
+  | { kind: 'idle' }
+  | { kind: 'yard-drag'; part: PartDef; snapA: Vec2; snapB: Vec2; valid: boolean; err: string }
+  | { kind: 'endpoint-drag'; memberId: string; which: 'A' | 'B'; snapNew: Vec2; valid: boolean; err: string }
+  | { kind: 'selected'; memberId: string };
+
+// ─── Main component ──────────────────────────────────────────────────────────
+
+interface TrussCanvasProps {
+  towerHook: UseTowerStateReturn;
+}
+
+export default function TrussCanvas({ towerHook }: TrussCanvasProps) {
+  const { state, dispatch, undo, redo, canUndo, canRedo } = towerHook;
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [mode, setMode] = useState<Mode>({ kind: 'idle' });
+  const [errMsg, setErrMsg] = useState('');
+  const [kbCursor, setKbCursor] = useState<Vec2 | null>(null);
+  const [kbPart, setKbPart] = useState<PartDef | null>(null);
+
+  // Computed
+  const cost = useMemo(() => totalCost(state), [state]);
+  const unstable = useMemo(() => detectUnstableStories(state), [state]);
+  const selectedMember = mode.kind === 'selected'
+    ? state.members.find(m => m.id === mode.memberId) ?? null
+    : null;
+
+  // ── Keyboard shortcuts ──────────────────────────────────────────────────
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'z' && (e.ctrlKey || e.metaKey) && !e.shiftKey) { e.preventDefault(); undo(); }
+      if ((e.key === 'y' && (e.ctrlKey || e.metaKey)) || (e.key === 'z' && e.shiftKey && (e.ctrlKey || e.metaKey))) { e.preventDefault(); redo(); }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (mode.kind === 'selected') deleteMember(mode.memberId);
+      }
+      if (e.key === 'Escape') { setMode({ kind: 'idle' }); setKbPart(null); setKbCursor(null); }
+      // Keyboard placement navigation
+      if (kbPart && kbCursor) {
+        const moves: Record<string, Vec2> = {
+          ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },
+          ArrowUp: { x: 0, y: 1 },    ArrowDown:  { x: 0, y: -1 },
+        };
+        if (e.key in moves) {
+          e.preventDefault();
+          const m = moves[e.key];
+          setKbCursor(snapToGrid({ x: kbCursor.x + m.x, y: kbCursor.y + m.y }));
+        }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          placeFromKbCursor();
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mode, undo, redo, kbPart, kbCursor, state]);
+
+  // ── Placement helpers ───────────────────────────────────────────────────
+
+  function getMat(id: string): MaterialDefinition {
+    return state.materials.find(m => m.id === id) ?? state.materials[0];
+  }
+
+  function placeFromKbCursor() {
+    if (!kbPart || !kbCursor) return;
+    const posA = kbCursor;
+    const posB = snapToGrid({ x: posA.x + kbPart.dxDy[0], y: posA.y + kbPart.dxDy[1] });
+    placePartAt(kbPart, posA, posB);
+    setKbPart(null);
+    setKbCursor(null);
+  }
+
+  function placePartAt(part: PartDef, posA: Vec2, posB: Vec2) {
+    if (posEq(posA, posB)) { flash('Parts need two different endpoints!'); return; }
+    const fakeA: TowerNode = { id: '', pos: posA, fx: 0, fy: 0 };
+    const fakeB: TowerNode = { id: '', pos: posB, fx: 0, fy: 0 };
+    if (part.kind === 'diagonal-left' || part.kind === 'diagonal-right') {
+      const ang = braceAngleDeg(fakeA, fakeB);
+      if (!isBraceValid(ang)) {
+        flash(`Brace angle ${ang.toFixed(0)}° is outside 45–80°. Try a different position! 🎯`);
+        return;
+      }
+    }
+    const mat = getMat(part.defaultMaterialId);
+    let s = state;
+    let nA: TowerNode; let nB: TowerNode;
+    [nA, s] = ensureNode(s, posA);
+    [nB, s] = ensureNode(s, posB);
+    const member = buildMember(nA, nB, part.kind, mat);
+    // Add ground supports for foundations
+    let supports = [...s.supports];
+    if (part.kind === 'foundation' || posA.y === 0 || posB.y === 0) {
+      if (!supports.some(sp => sp.nodeId === nA.id)) {
+        supports.push({ id: `sp-${genId()}`, nodeId: nA.id, type: 'pin' });
+      }
+      if (!supports.some(sp => sp.nodeId === nB.id)) {
+        supports.push({ id: `sp-${genId()}`, nodeId: nB.id, type: 'roller-y' });
+      }
+    }
+    dispatch({ ...s, members: [...s.members, member], supports }, `place-${part.kind}`);
+    setMode({ kind: 'selected', memberId: member.id });
+  }
+
+  // ── SVG pointer event handling ──────────────────────────────────────────
+
+  function pointerGridPos(e: React.PointerEvent<SVGSVGElement>): Vec2 {
+    if (!svgRef.current) return { x: 0, y: 0 };
+    return clientToSVGGrid(e.clientX, e.clientY, svgRef.current);
+  }
+
+  function onSVGPointerMove(e: React.PointerEvent<SVGSVGElement>) {
+    const grid = pointerGridPos(e);
+    if (mode.kind === 'yard-drag') {
+      const posA = grid;
+      const posB = snapToGrid({ x: posA.x + mode.part.dxDy[0], y: posA.y + mode.part.dxDy[1] });
+      let valid = true; let err = '';
+      if (mode.part.kind === 'diagonal-left' || mode.part.kind === 'diagonal-right') {
+        const fA: TowerNode = { id: '', pos: posA, fx: 0, fy: 0 };
+        const fB: TowerNode = { id: '', pos: posB, fx: 0, fy: 0 };
+        const ang = braceAngleDeg(fA, fB);
+        valid = isBraceValid(ang);
+        if (!valid) err = `${ang.toFixed(0)}° — needs 45°–80°`;
+      }
+      setMode({ ...mode, snapA: posA, snapB: posB, valid, err });
+    } else if (mode.kind === 'endpoint-drag') {
+      const member = state.members.find(m => m.id === mode.memberId);
+      if (!member) return;
+      const otherNodeId = mode.which === 'A' ? member.nodeBId : member.nodeAId;
+      const otherNode = state.nodes.find(n => n.id === otherNodeId)!;
+      const newPos = grid;
+      const fA: TowerNode = { id: '', pos: mode.which === 'A' ? newPos : otherNode.pos, fx: 0, fy: 0 };
+      const fB: TowerNode = { id: '', pos: mode.which === 'B' ? newPos : otherNode.pos, fx: 0, fy: 0 };
+      let valid = true; let err = '';
+      if (member.kind === 'diagonal-left' || member.kind === 'diagonal-right') {
+        const ang = braceAngleDeg(fA, fB);
+        valid = isBraceValid(ang);
+        if (!valid) err = `${ang.toFixed(0)}° — needs 45°–80°`;
+      }
+      if (posEq(newPos, otherNode.pos)) { valid = false; err = 'Endpoints must be different!'; }
+      setMode({ ...mode, snapNew: newPos, valid, err });
+    }
+  }
+
+  function onSVGPointerUp(e: React.PointerEvent<SVGSVGElement>) {
+    if (mode.kind === 'yard-drag') {
+      if (mode.valid) placePartAt(mode.part, mode.snapA, mode.snapB);
+      else flash(mode.err || 'Invalid placement');
+      setMode({ kind: 'idle' });
+    } else if (mode.kind === 'endpoint-drag' && mode.valid) {
+      moveEndpoint(mode.memberId, mode.which, mode.snapNew);
+      setMode({ kind: 'selected', memberId: mode.memberId });
+    } else if (mode.kind === 'endpoint-drag') {
+      flash(mode.err);
+      setMode({ kind: 'selected', memberId: mode.memberId });
+    }
+  }
+
+  function onSVGPointerDown(e: React.PointerEvent<SVGSVGElement>) {
+    if (mode.kind === 'yard-drag' || mode.kind === 'endpoint-drag') return;
+    // Click on empty space → deselect
+    if ((e.target as SVGElement).dataset.type === 'canvas-bg') {
+      setMode({ kind: 'idle' });
+    }
+  }
+
+  // ── Member operations ───────────────────────────────────────────────────
+
+  function selectMember(id: string) {
+    setMode({ kind: 'selected', memberId: id });
+  }
+
+  function deleteMember(id: string) {
+    const updated = state.members.map(m =>
+      m.id === id ? { ...m, active: false, isGhost: true } : m
+    );
+    const next = pruneUnusedNodes({ ...state, members: updated });
+    dispatch(next, 'delete-member');
+    setMode({ kind: 'idle' });
+  }
+
+  function restoreGhost(id: string) {
+    const updated = state.members.map(m =>
+      m.id === id ? { ...m, active: true, isGhost: false } : m
+    );
+    // Re-add nodes if needed
+    const ghost = state.members.find(m => m.id === id)!;
+    let s = { ...state, members: updated };
+    const origA = state.nodes.find(n => n.id === ghost.nodeAId);
+    const origB = state.nodes.find(n => n.id === ghost.nodeBId);
+    if (origA && !s.nodes.find(n => n.id === origA.id)) {
+      s = { ...s, nodes: [...s.nodes, origA] };
+    }
+    if (origB && !s.nodes.find(n => n.id === origB.id)) {
+      s = { ...s, nodes: [...s.nodes, origB] };
+    }
+    dispatch(s, 'restore-ghost');
+    setMode({ kind: 'selected', memberId: id });
+  }
+
+  function moveEndpoint(memberId: string, which: 'A' | 'B', newPos: Vec2) {
+    const member = state.members.find(m => m.id === memberId)!;
+    const oldNodeId = which === 'A' ? member.nodeAId : member.nodeBId;
+    let s = state;
+    let newNode: TowerNode;
+    [newNode, s] = ensureNode(s, newPos);
+    // Count other members using the old node
+    const oldNodeUsedElsewhere = s.members.filter(m =>
+      m.id !== memberId && !m.isGhost && (m.nodeAId === oldNodeId || m.nodeBId === oldNodeId)
+    ).length > 0;
+    const updated = s.members.map(m => {
+      if (m.id !== memberId) return m;
+      return which === 'A'
+        ? { ...m, nodeAId: newNode.id }
+        : { ...m, nodeBId: newNode.id };
+    });
+    s = { ...s, members: updated };
+    if (!oldNodeUsedElsewhere) {
+      s = { ...s, nodes: s.nodes.filter(n => n.id !== oldNodeId) };
+    }
+    dispatch(s, 'move-endpoint');
+  }
+
+  function thickenMember(id: string, delta: number) {
+    const updated = state.members.map(m => {
+      if (m.id !== id) return m;
+      const layers = Math.max(1, Math.min(4, m.layers + delta));
+      const area = 0.04 * layers;
+      const mat = getMat(m.materialId);
+      return {
+        ...m, layers, area,
+        tensileCapacity: mat.tensileStrength * area,
+        compressiveCapacity: mat.compressiveStrength * area,
+        // costPerMetre stays as per-layer rate; totalCost multiplies by layers
+        costPerMetre: mat.costPerMetrePerLayer,
+      };
+    });
+    dispatch({ ...state, members: updated }, 'thicken');
+  }
+
+  function changeMaterial(id: string, matId: string) {
+    const mat = getMat(matId);
+    const updated = state.members.map(m => {
+      if (m.id !== id) return m;
+      const area = 0.04 * m.layers;
+      return {
+        ...m, materialId: matId, modulus: mat.modulus,
+        tensileCapacity: mat.tensileStrength * area,
+        compressiveCapacity: mat.compressiveStrength * area,
+        costPerMetre: mat.costPerMetrePerLayer * m.layers,
+      };
+    });
+    dispatch({ ...state, members: updated }, 'change-material');
+  }
+
+  function duplicateMember(id: string) {
+    const m = state.members.find(x => x.id === id)!;
+    const nA = state.nodes.find(n => n.id === m.nodeAId)!;
+    const nB = state.nodes.find(n => n.id === m.nodeBId)!;
+    // Offset by 1 in x
+    const newPosA = snapToGrid({ x: nA.pos.x + 1, y: nA.pos.y });
+    const newPosB = snapToGrid({ x: nB.pos.x + 1, y: nB.pos.y });
+    let s = state;
+    let newNA: TowerNode; let newNB: TowerNode;
+    [newNA, s] = ensureNode(s, newPosA);
+    [newNB, s] = ensureNode(s, newPosB);
+    const mat = getMat(m.materialId);
+    const newMember = buildMember(newNA, newNB, m.kind, mat);
+    dispatch({ ...s, members: [...s.members, { ...newMember, layers: m.layers }] }, 'duplicate');
+    setMode({ kind: 'selected', memberId: newMember.id });
+  }
+
+  function flash(msg: string) {
+    setErrMsg(msg);
+    setTimeout(() => setErrMsg(''), 3000);
+  }
+
+  // ── Yard drag start ─────────────────────────────────────────────────────
+
+  function startYardDrag(e: React.PointerEvent<HTMLButtonElement>, part: PartDef) {
+    e.preventDefault();
+    if (!svgRef.current) return;
+    const grid = clientToSVGGrid(e.clientX, e.clientY, svgRef.current);
+    const posB = snapToGrid({ x: grid.x + part.dxDy[0], y: grid.y + part.dxDy[1] });
+    setMode({ kind: 'yard-drag', part, snapA: grid, snapB: posB, valid: true, err: '' });
+  }
+
+  function startKbPlacement(part: PartDef) {
+    setKbPart(part);
+    setKbCursor({ x: 0, y: 0 });
+    flash('Arrow keys to move cursor, Enter to place, Escape to cancel');
+  }
+
+  // ── Render helpers ──────────────────────────────────────────────────────
+
+  function memberColor(m: TowerMember): string {
+    return MAT_COLORS[m.materialId] ?? '#888';
+  }
+
+  function renderGrid() {
+    const dots = [];
+    for (let gx = GRID_X_MIN; gx <= GRID_X_MAX; gx++) {
+      for (let gy = GRID_Y_MIN; gy <= GRID_Y_MAX; gy++) {
+        const { x, y } = modelToSVG({ x: gx, y: gy });
+        dots.push(
+          <circle key={`${gx},${gy}`} cx={x} cy={y} r={3}
+            fill={gy === 0 ? '#8B6914' : '#C9B89A'} opacity={0.6} />
+        );
+      }
+    }
+    return dots;
+  }
+
+  function renderMember(m: TowerMember, isSelected: boolean, isGhostPreview = false) {
+    const nA = state.nodes.find(n => n.id === m.nodeAId);
+    const nB = state.nodes.find(n => n.id === m.nodeBId);
+    if (!nA || !nB) return null;
+    const pA = modelToSVG(nA.pos);
+    const pB = modelToSVG(nB.pos);
+    const col = memberColor(m);
+    const sw = KIND_STROKE[m.kind] + (m.layers - 1) * 2;
+    const isGhost = m.isGhost || isGhostPreview;
+    return (
+      <g key={m.id} onClick={() => !isGhost && selectMember(m.id)} style={{ cursor: isGhost ? 'pointer' : 'pointer' }}>
+        {/* Selection halo */}
+        {isSelected && (
+          <line x1={pA.x} y1={pA.y} x2={pB.x} y2={pB.y}
+            stroke="#FFBE0B" strokeWidth={sw + 6} opacity={0.5}
+            strokeLinecap="round" />
+        )}
+        <line x1={pA.x} y1={pA.y} x2={pB.x} y2={pB.y}
+          stroke={isGhost ? '#aaa' : col}
+          strokeWidth={isGhost ? 2 : sw}
+          strokeDasharray={isGhost ? '6 4' : undefined}
+          strokeLinecap="round"
+          opacity={isGhost ? 0.5 : 1}
+          data-type="member" data-id={m.id}
+        />
+        {/* Endpoint drag handles (only when selected and not ghost) */}
+        {isSelected && !isGhost && (
+          <>
+            <circle cx={pA.x} cy={pA.y} r={8} fill="#FFBE0B" stroke="#333" strokeWidth={1.5}
+              style={{ cursor: 'grab' }}
+              onPointerDown={e => { e.stopPropagation(); setMode({ kind: 'endpoint-drag', memberId: m.id, which: 'A', snapNew: nA.pos, valid: true, err: '' }); }}
+            />
+            <circle cx={pB.x} cy={pB.y} r={8} fill="#FFBE0B" stroke="#333" strokeWidth={1.5}
+              style={{ cursor: 'grab' }}
+              onPointerDown={e => { e.stopPropagation(); setMode({ kind: 'endpoint-drag', memberId: m.id, which: 'B', snapNew: nB.pos, valid: true, err: '' }); }}
+            />
+          </>
+        )}
+      </g>
+    );
+  }
+
+  function renderGhostPreview() {
+    if (mode.kind !== 'yard-drag') return null;
+    const pA = modelToSVG(mode.snapA);
+    const pB = modelToSVG(mode.snapB);
+    const col = mode.valid ? MAT_COLORS[mode.part.defaultMaterialId] : '#E63946';
+    const sw = KIND_STROKE[mode.part.kind];
+    return (
+      <g opacity={0.6} style={{ pointerEvents: 'none' }}>
+        <line x1={pA.x} y1={pA.y} x2={pB.x} y2={pB.y}
+          stroke={col} strokeWidth={sw} strokeDasharray="8 4" strokeLinecap="round" />
+        <circle cx={pA.x} cy={pA.y} r={6} fill={col} />
+        <circle cx={pB.x} cy={pB.y} r={6} fill={col} />
+        {!mode.valid && (
+          <text x={(pA.x + pB.x) / 2} y={(pA.y + pB.y) / 2 - 12}
+            textAnchor="middle" fontSize={12} fill="#E63946" fontWeight="bold">
+            ⚠ {mode.err}
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  function renderEndpointDragPreview() {
+    if (mode.kind !== 'endpoint-drag') return null;
+    const member = state.members.find(m => m.id === mode.memberId);
+    if (!member) return null;
+    const otherNodeId = mode.which === 'A' ? member.nodeBId : member.nodeAId;
+    const otherNode = state.nodes.find(n => n.id === otherNodeId)!;
+    if (!otherNode) return null;
+    const posA = mode.which === 'A' ? mode.snapNew : otherNode.pos;
+    const posB = mode.which === 'B' ? mode.snapNew : otherNode.pos;
+    const pA = modelToSVG(posA); const pB = modelToSVG(posB);
+    const col = mode.valid ? memberColor(member) : '#E63946';
+    return (
+      <g opacity={0.7} style={{ pointerEvents: 'none' }}>
+        <line x1={pA.x} y1={pA.y} x2={pB.x} y2={pB.y}
+          stroke={col} strokeWidth={KIND_STROKE[member.kind]} strokeDasharray="6 3" strokeLinecap="round" />
+        <circle cx={modelToSVG(mode.snapNew).x} cy={modelToSVG(mode.snapNew).y}
+          r={8} fill={col} opacity={0.8} />
+      </g>
+    );
+  }
+
+  function renderInstabilityWarnings() {
+    return Array.from(unstable).map(y => {
+      const { x: x1, y: y1 } = modelToSVG({ x: GRID_X_MIN, y });
+      const { y: y2 } = modelToSVG({ x: GRID_X_MIN, y: y + 1 });
+      const cx = ORIGIN_SVG_X;
+      const cy = (y1 + y2) / 2;
+      return (
+        <g key={`unstable-${y}`} style={{ pointerEvents: 'none' }}>
+          <rect x={ORIGIN_SVG_X - 120} y={y2} width={240} height={y1 - y2}
+            fill="#FF6B35" opacity={0.07} rx={4} />
+          <text x={cx} y={cy} textAnchor="middle" fontSize={13}
+            fill="#E63946" fontWeight="bold" dy="0.35em">
+            ⚠ Story {y + 1} unstable — add a brace!
+          </text>
+        </g>
+      );
+    });
+  }
+
+  function renderKbCursor() {
+    if (!kbCursor) return null;
+    const { x, y } = modelToSVG(kbCursor);
+    return <circle cx={x} cy={y} r={14} fill="none" stroke="#06A77D" strokeWidth={3} strokeDasharray="4 2" />;
+  }
+
+  function renderSupports() {
+    return state.supports.map(sp => {
+      const node = state.nodes.find(n => n.id === sp.nodeId);
+      if (!node) return null;
+      const { x, y } = modelToSVG(node.pos);
+      return (
+        <g key={sp.id} style={{ pointerEvents: 'none' }}>
+          {sp.type === 'pin' && (
+            <polygon points={`${x},${y} ${x - 8},${y + 14} ${x + 8},${y + 14}`}
+              fill="#8B6914" stroke="#333" strokeWidth={1} />
+          )}
+          {sp.type === 'roller-y' && (
+            <circle cx={x} cy={y + 10} r={5} fill="#8B6914" />
+          )}
+        </g>
+      );
+    });
+  }
+
+  // ── Inspector data ──────────────────────────────────────────────────────
+
+  const inspectorData = useMemo(() => {
+    if (!selectedMember) return null;
+    const m = selectedMember;
+    const nA = state.nodes.find(n => n.id === m.nodeAId);
+    const nB = state.nodes.find(n => n.id === m.nodeBId);
+    if (!nA || !nB) return null;
+    const len = memberLengthM(nA, nB);
+    const ang = (m.kind === 'diagonal-left' || m.kind === 'diagonal-right')
+      ? braceAngleDeg(nA, nB) : null;
+    const mCost = memberCostCalc(m, nA, nB);
+    const mat = getMat(m.materialId);
+    return { m, nA, nB, len, ang, mCost, mat };
+  }, [selectedMember, state]);
+
+  // ── Geometry equation panel ─────────────────────────────────────────────
+
+  const geoPanel = useMemo(() => {
+    if (!inspectorData) return null;
+    const { m, nA, nB, len, ang } = inspectorData;
+    if (m.kind !== 'diagonal-left' && m.kind !== 'diagonal-right') return null;
+    const dx = nB.pos.x - nA.pos.x;
+    const dy = nB.pos.y - nA.pos.y;
+    const Fd = 1000; // example unit force
+    const Fx = Fd * dx / len;
+    const Fy = Fd * dy / len;
+    return { dx, dy, len, ang: ang!, Fx, Fy, Fd };
+  }, [inspectorData]);
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* Toolbar */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <Button size="sm" variant="outline" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">↩ Undo</Button>
+        <Button size="sm" variant="outline" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↪ Redo</Button>
+        <Button size="sm" variant="outline" onClick={towerHook.reset}>🗑 Clear All</Button>
+        <div className="ml-auto flex items-center gap-2">
+          <span className="text-xs text-muted-foreground">Total Cost:</span>
+          <Badge variant="secondary" className="font-mono font-bold text-base" data-testid="canvas-cost">
+            ${cost.toFixed(0)}
+          </Badge>
+        </div>
+      </div>
+
+      {/* Error flash */}
+      {errMsg && (
+        <div className="bg-red-50 border border-red-300 text-red-700 rounded p-2 text-sm font-medium animate-pulse">
+          ⚠️ {errMsg}
+        </div>
+      )}
+
+      <div className="flex gap-4 items-start">
+        {/* ── Parts Yard ──────────────────────────────────────────────── */}
+        <div className="w-44 shrink-0 rounded-xl border-2 border-dashed border-orange-300 bg-orange-50 p-2">
+          <div className="text-xs font-bold text-orange-700 mb-2 uppercase tracking-wide">Parts Yard</div>
+          <div className="flex flex-col gap-1">
+            {PART_DEFS.map(part => {
+              const mat = getMat(part.defaultMaterialId);
+              return (
+                <button
+                  key={part.kind}
+                  className="flex items-center gap-2 rounded-lg border border-orange-200 bg-white hover:bg-orange-100 p-2 text-left text-xs cursor-grab active:cursor-grabbing select-none focus:outline-none focus:ring-2 focus:ring-orange-400 transition-colors"
+                  onPointerDown={e => startYardDrag(e, part)}
+                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') startKbPlacement(part); }}
+                  tabIndex={0}
+                  aria-label={`${part.label}: ${part.description}. Press Enter to place with keyboard.`}
+                  title={`Drag to place. Press Enter to place with keyboard.\n${part.description}`}
+                >
+                  <span className="text-lg leading-none">{part.emoji}</span>
+                  <div className="min-w-0">
+                    <div className="font-bold text-gray-800 truncate">{part.label}</div>
+                    <div className="text-gray-500">${mat.costPerMetrePerLayer}/m · {mat.name}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <div className="mt-3 text-xs text-orange-600 leading-tight">
+            🖱 Drag onto canvas<br />
+            ⌨️ Tab + Enter to place<br />
+            🗑 Delete to remove
+          </div>
+        </div>
+
+        {/* ── SVG Canvas ──────────────────────────────────────────────── */}
+        <div className="flex-1 min-w-0 rounded-xl border-2 border-gray-200 bg-[#FDF6EC] overflow-hidden"
+          style={{ cursor: mode.kind === 'yard-drag' ? 'copy' : 'default' }}
+        >
+          <svg
+            ref={svgRef}
+            width="100%"
+            viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
+            style={{ display: 'block', touchAction: 'none' }}
+            onPointerMove={onSVGPointerMove}
+            onPointerUp={onSVGPointerUp}
+            onPointerDown={onSVGPointerDown}
+          >
+            {/* Background */}
+            <rect x={0} y={0} width={CANVAS_W} height={CANVAS_H}
+              fill="#FDF6EC" data-type="canvas-bg" />
+
+            {/* Grid dots */}
+            {renderGrid()}
+
+            {/* Ground strip */}
+            <rect x={0} y={GROUND_SVG_Y} width={CANVAS_W} height={CANVAS_H - GROUND_SVG_Y}
+              fill="#8B6914" opacity={0.15} data-type="canvas-bg" />
+            <line x1={0} y1={GROUND_SVG_Y} x2={CANVAS_W} y2={GROUND_SVG_Y}
+              stroke="#8B6914" strokeWidth={2} />
+
+            {/* Support symbols */}
+            {renderSupports()}
+
+            {/* Ghost members */}
+            {state.members.filter(m => m.isGhost).map(m =>
+              renderMember(m, false)
+            )}
+
+            {/* Active members */}
+            {state.members.filter(m => m.active && !m.isGhost).map(m =>
+              renderMember(m, mode.kind === 'selected' && mode.memberId === m.id)
+            )}
+
+            {/* Instability warnings */}
+            {renderInstabilityWarnings()}
+
+            {/* Drag previews */}
+            {renderGhostPreview()}
+            {renderEndpointDragPreview()}
+
+            {/* Keyboard cursor */}
+            {renderKbCursor()}
+
+            {/* Arrow head marker */}
+            <defs>
+              <marker id="arrowhead" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+                <polygon points="0 0, 8 3, 0 6" fill="#FF6B35" />
+              </marker>
+            </defs>
+          </svg>
+        </div>
+      </div>
+
+      {/* ── Inspector + Geometry panels ─────────────────────────────── */}
+      {inspectorData && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Member Inspector */}
+          <div className="rounded-xl border-2 border-blue-200 bg-blue-50 p-4 space-y-3" data-testid="member-inspector">
+            <div className="font-bold text-blue-800 text-sm uppercase tracking-wide">Member Inspector</div>
+            <div className="grid grid-cols-2 gap-2 text-sm">
+              <span className="text-gray-500">Kind</span>
+              <span className="font-mono font-bold">{inspectorData.m.kind}</span>
+              <span className="text-gray-500">Material</span>
+              <div className="flex items-center gap-1">
+                <span className="inline-block w-3 h-3 rounded-full border"
+                  style={{ backgroundColor: MAT_COLORS[inspectorData.m.materialId] }} />
+                <span className="font-mono text-xs">{inspectorData.mat.name}</span>
+              </div>
+              <span className="text-gray-500">Length</span>
+              <span className="font-mono">{inspectorData.len.toFixed(2)} m</span>
+              <span className="text-gray-500">Area</span>
+              <span className="font-mono">{(inspectorData.m.area * 10000).toFixed(0)} cm²</span>
+              <span className="text-gray-500">Layers</span>
+              <span className="font-mono">{inspectorData.m.layers}</span>
+              <span className="text-gray-500">Utilization</span>
+              <span className="font-mono text-gray-400">— (solver pending)</span>
+              <span className="text-gray-500">Cost</span>
+              <span className="font-mono font-bold text-green-700">${inspectorData.mCost.toFixed(2)}</span>
+            </div>
+            {/* Controls */}
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Button size="sm" variant="outline" onClick={() => thickenMember(inspectorData.m.id, 1)}
+                disabled={inspectorData.m.layers >= 4}>+Thicken</Button>
+              <Button size="sm" variant="outline" onClick={() => thickenMember(inspectorData.m.id, -1)}
+                disabled={inspectorData.m.layers <= 1}>-Thin</Button>
+              <Button size="sm" variant="outline" onClick={() => duplicateMember(inspectorData.m.id)}>⊕ Duplicate</Button>
+              {inspectorData.m.isGhost
+                ? <Button size="sm" variant="outline" className="text-green-700" onClick={() => restoreGhost(inspectorData.m.id)}>↩ Restore</Button>
+                : <Button size="sm" variant="destructive" onClick={() => deleteMember(inspectorData.m.id)}>🗑 Delete</Button>
+              }
+            </div>
+            {/* Material picker */}
+            <div className="flex flex-wrap gap-1 pt-1">
+              {state.materials.map(mat => (
+                <button key={mat.id}
+                  className={`px-2 py-1 rounded text-xs border transition-colors ${inspectorData.m.materialId === mat.id ? 'bg-blue-200 border-blue-400 font-bold' : 'bg-white border-gray-200 hover:bg-gray-50'}`}
+                  onClick={() => changeMaterial(inspectorData.m.id, mat.id)}
+                  style={{ borderLeft: `4px solid ${MAT_COLORS[mat.id]}` }}
+                >
+                  {mat.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Geometry Equation Panel */}
+          {geoPanel ? (
+            <div className="rounded-xl border-2 border-purple-200 bg-purple-50 p-4 space-y-2" data-testid="geometry-panel">
+              <div className="font-bold text-purple-800 text-sm uppercase tracking-wide">Brace Geometry</div>
+              <div className="space-y-2 font-mono text-sm">
+                <div className="bg-white rounded p-2 border border-purple-100">
+                  <span className="text-gray-500">dx = </span>
+                  <span className="text-purple-700 font-bold">{geoPanel.dx.toFixed(2)} m</span>
+                  <span className="text-gray-400 ml-2">dy = </span>
+                  <span className="text-purple-700 font-bold">{geoPanel.dy.toFixed(2)} m</span>
+                </div>
+                <div className="bg-white rounded p-2 border border-purple-100">
+                  <div className="text-gray-500">c² = x² + y²</div>
+                  <div>
+                    <span className="text-pink-600 font-bold">L = √(dx²+dy²) = </span>
+                    <span className="text-purple-700 font-bold">{geoPanel.len.toFixed(3)} m</span>
+                  </div>
+                  {/* Pythagorean colored squares */}
+                  <svg width="90" height="70" viewBox="0 0 90 70" className="mt-1">
+                    <rect x={0} y={35} width={Math.min(Math.abs(geoPanel.dx) * 15, 35)} height={Math.min(Math.abs(geoPanel.dx) * 15, 35)} fill="#FF6B9D" opacity={0.5} />
+                    <rect x={37} y={35} width={Math.min(Math.abs(geoPanel.dy) * 15, 35)} height={Math.min(Math.abs(geoPanel.dy) * 15, 35)} fill="#06A77D" opacity={0.5} />
+                    <rect x={0} y={0} width={Math.min(geoPanel.len * 10, 35)} height={Math.min(geoPanel.len * 10, 35)} fill="#7B2FBE" opacity={0.35} />
+                    <text x={8} y={60} fontSize={8} fill="#FF6B9D">x²</text>
+                    <text x={45} y={60} fontSize={8} fill="#06A77D">y²</text>
+                    <text x={8} y={28} fontSize={8} fill="#7B2FBE">c²</text>
+                  </svg>
+                </div>
+                <div className="bg-white rounded p-2 border border-purple-100">
+                  <div className="text-gray-500">θ = atan2(|dy|, |dx|)</div>
+                  <span className="text-orange-600 font-bold">θ = {geoPanel.ang.toFixed(1)}°</span>
+                  <span className={`ml-2 text-xs font-bold ${isBraceValid(geoPanel.ang) ? 'text-green-600' : 'text-red-600'}`}>
+                    {isBraceValid(geoPanel.ang) ? '✓ valid' : '✗ needs 45–80°'}
+                  </span>
+                </div>
+                <div className="bg-white rounded p-2 border border-purple-100">
+                  <div className="text-gray-500">Force components (per 1 kN axial):</div>
+                  <div>Fx = Fd·(dx/L) = <span className="text-blue-600 font-bold">{(geoPanel.Fx / 1000).toFixed(3)} kN</span></div>
+                  <div>Fy = Fd·(dy/L) = <span className="text-green-600 font-bold">{(geoPanel.Fy / 1000).toFixed(3)} kN</span></div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-xl border-2 border-purple-100 bg-purple-50/30 p-4 flex items-center justify-center text-sm text-gray-400">
+              Select a diagonal brace to see geometry equations →
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

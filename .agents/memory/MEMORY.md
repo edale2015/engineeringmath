@@ -1,0 +1,2 @@
+- [TrussCanvas helper separation](truss-canvas-helpers.md) — pure truss helpers must live in trussHelpers.ts, not in TrussCanvas.tsx, or Vite Fast Refresh breaks.
+- [Playwright monorepo incompatibility](playwright-monorepo.md) — Playwright 1.62 crashes on tsconfig project-references; use Vitest fetch-based route tests instead until Task 5F.
