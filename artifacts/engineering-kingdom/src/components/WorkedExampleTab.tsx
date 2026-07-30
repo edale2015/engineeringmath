@@ -6,7 +6,7 @@
 import { useMemo } from 'react';
 import type { TowerState, SolverResult } from '@/lib/engines/towerModel';
 import { modelToSVG, CANVAS_W, CANVAS_H, GROUND_SVG_Y } from '@/lib/engines/trussHelpers';
-import { generateWorkedExample } from '@/lib/engines/workedExampleEngine';
+import { generateWorkedExample, WorkedExampleError } from '@/lib/engines/workedExampleEngine';
 import { useLearningLens } from '@/lib/hooks/useLearningLens';
 
 interface WorkedExampleTabProps {
@@ -63,13 +63,16 @@ export default function WorkedExampleTab({ towerState, solverResult }: WorkedExa
   const lens = useLearningLens();
 
   const wind = measuredWind(towerState);
-  const example = useMemo(() => {
-    if (!solverResult || solverResult.isMechanism) return null;
+  const { example, errorHint } = useMemo(() => {
+    if (!solverResult || solverResult.isMechanism) return { example: null, errorHint: null };
     try {
-      return generateWorkedExample(towerState, solverResult, wind || 2000);
+      return { example: generateWorkedExample(towerState, solverResult, wind || 2000), errorHint: null };
     } catch (err) {
+      if (err instanceof WorkedExampleError) {
+        return { example: null, errorHint: err.hint };
+      }
       console.error('[WorkedExampleTab] generateWorkedExample threw:', err);
-      return null;
+      return { example: null, errorHint: 'Something went wrong generating the example — try rebuilding your tower.' };
     }
   }, [towerState, solverResult, wind]);
 
@@ -96,7 +99,17 @@ export default function WorkedExampleTab({ towerState, solverResult }: WorkedExa
     );
   }
   if (!example) {
-    return <div className="p-4 text-muted-foreground">No member data available yet.</div>;
+    const hint = errorHint ?? 'Your tower needs at least two members and a wind load before a worked example can be generated.';
+    return (
+      <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg space-y-2">
+        <div className="font-bold text-amber-800">🔍 Can't generate a worked example yet</div>
+        <p className="text-sm text-amber-900">{hint}</p>
+        <p className="text-xs text-muted-foreground mt-1">
+          Once your tower has columns, at least one diagonal brace, and a wind load applied,
+          a full step-by-step stress check will appear here automatically.
+        </p>
+      </div>
+    );
   }
 
   const safeColor = example.safeOrNot === 'safe' ? 'green' : example.safeOrNot === 'warning' ? 'orange' : 'red';

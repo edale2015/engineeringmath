@@ -31,6 +31,25 @@ export interface WorkedExample {
   projectLink: string;
 }
 
+// ─── Error type ──────────────────────────────────────────────────────────────
+
+export type WorkedExampleErrorCode =
+  | 'no_members'
+  | 'all_zero_force'
+  | 'single_member'
+  | 'member_not_found';
+
+export class WorkedExampleError extends Error {
+  constructor(
+    message: string,
+    public readonly hint: string,
+    public readonly code: WorkedExampleErrorCode,
+  ) {
+    super(message);
+    this.name = 'WorkedExampleError';
+  }
+}
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function fmt(n: number, dp = 2): string { return n.toFixed(dp); }
@@ -61,14 +80,57 @@ export function generateWorkedExample(
   state: TowerState,
   solverResult: SolverResult,
   windForceN = 2000,
-): WorkedExample | null {
-  if (solverResult.isMechanism) return null;
+): WorkedExample {
+  if (solverResult.isMechanism) {
+    throw new WorkedExampleError(
+      'Tower is a mechanism',
+      'Your tower is unstable — add a diagonal brace to every rectangular bay in the Build tab to fix it.',
+      'no_members',
+    );
+  }
+
+  const activeMembers = state.members.filter(m => m.active && !m.isGhost);
+  if (activeMembers.length === 0) {
+    throw new WorkedExampleError(
+      'No active members',
+      'Your tower has no members yet — head to the Build tab and add some columns and diagonal braces.',
+      'no_members',
+    );
+  }
+  if (activeMembers.length === 1) {
+    throw new WorkedExampleError(
+      'Single-member tower',
+      'Your tower only has one member. Add at least one column and one diagonal brace to generate a worked example.',
+      'single_member',
+    );
+  }
 
   const worst = pickWorstMember(solverResult);
-  if (!worst) return null;
+  if (!worst) {
+    throw new WorkedExampleError(
+      'No member results from solver',
+      'The solver hasn\'t produced any member results yet — try adding more members or applying a wind load.',
+      'no_members',
+    );
+  }
+
+  const allZero = Object.values(solverResult.members).every(r => r.axialForce === 0);
+  if (allZero) {
+    throw new WorkedExampleError(
+      'All members have zero force',
+      'All members are carrying zero force — make sure your tower has diagonal braces and an applied wind load.',
+      'all_zero_force',
+    );
+  }
 
   const member = state.members.find(m => m.id === worst.memberId);
-  if (!member) return null;
+  if (!member) {
+    throw new WorkedExampleError(
+      'Most-loaded member not found in tower state',
+      'The solver referenced a member that no longer exists — try rebuilding your tower.',
+      'member_not_found',
+    );
+  }
 
   const nA = state.nodes.find(n => n.id === member.nodeAId);
   const nB = state.nodes.find(n => n.id === member.nodeBId);
