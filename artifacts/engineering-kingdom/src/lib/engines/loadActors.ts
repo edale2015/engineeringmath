@@ -1,0 +1,385 @@
+/**
+ * loadActors.ts — Pure-TypeScript load-actor engine.
+ * No React imports. All functions are deterministic and testable.
+ *
+ * Responsibilities:
+ *   • Compute LoadVectors for each animated actor (monkey, wolf, elephant, …)
+ *   • Apply accumulated loads to a TowerState copy
+ *   • Binary-search the failure point for a given actor kind
+ */
+
+import type {
+  TowerState, TowerNode, LoadVector, LoadActorState, LoadActorKind, FailureResult,
+} from './towerModel';
+import { solve } from './trussEngine';
+
+// ─── Private helpers ──────────────────────────────────────────────────────────
+
+function supportedIds(state: TowerState): Set<string> {
+  return new Set(state.supports.map(s => s.nodeId));
+}
+
+/** Unsupported nodes (free to move). */
+function freeNodes(state: TowerState): TowerNode[] {
+  const sup = supportedIds(state);
+  return state.nodes.filter(n => !sup.has(n.id));
+}
+
+/** Nodes at the highest y level (roof). */
+function roofNodes(state: TowerState): TowerNode[] {
+  const free = freeNodes(state);
+  if (free.length === 0) return [];
+  const maxY = Math.max(...free.map(n => n.pos.y));
+  return free.filter(n => Math.abs(n.pos.y - maxY) < 0.01);
+}
+
+/** Free nodes at or near a target story (y = targetStory ± 0.5 m). */
+function nodesAtStory(state: TowerState, targetStory: number): TowerNode[] {
+  const free = freeNodes(state);
+  const targets = free.filter(n => Math.abs(n.pos.y - targetStory) < 0.6);
+  if (targets.length > 0) return targets;
+  // Fallback: find the closest free nodes to the target story
+  if (free.length === 0) return [];
+  const sorted = [...free].sort((a, b) => Math.abs(a.pos.y - targetStory) - Math.abs(b.pos.y - targetStory));
+  return [sorted[0]];
+}
+
+/**
+ * Distribute a total horizontal force proportionally to node height.
+ * This matches the wind-pressure intuition: higher floors experience more wind.
+ */
+function heightProportionalLoads(
+  state: TowerState,
+  totalFx: number,
+  actorKind: LoadActorKind,
+): LoadVector[] {
+  const free = freeNodes(state);
+  if (free.length === 0) return [];
+  const totalHeight = free.reduce((s, n) => s + Math.max(0, n.pos.y), 0);
+  if (totalHeight === 0) {
+    // All nodes at ground — split equally
+    const share = totalFx / free.length;
+    return free.map(n => ({ actorKind, nodeId: n.id, fx: share, fy: 0 }));
+  }
+  return free
+    .map(n => ({
+      actorKind,
+      nodeId: n.id,
+      fx: totalFx * (Math.max(0, n.pos.y) / totalHeight),
+      fy: 0,
+    }))
+    .filter(lv => Math.abs(lv.fx) > 0.001);
+}
+
+// ─── Per-actor load computation ───────────────────────────────────────────────
+
+/**
+ * Monkey — braces feet and pushes horizontally at a selected story.
+ * @param magnitude  Force in Newtons (typical: 2 000–8 000 N).
+ * @param targetStory  Model-space y level to push at (metres).
+ */
+export function computeMonkeyLoads(
+  state: TowerState,
+  magnitude: number,
+  targetStory: number,
+): LoadVector[] {
+  if (magnitude === 0) return [];
+  const targets = nodesAtStory(state, targetStory);
+  if (targets.length === 0) return [];
+  // Apply to the leftmost target node so the monkey pushes from the left
+  const target = targets.reduce((a, b) => (a.pos.x <= b.pos.x ? a : b));
+  return [{ actorKind: 'monkey', nodeId: target.id, fx: magnitude, fy: 0 }];
+}
+
+/**
+ * Wolf — inhales and exhales a gust distributed over tower height.
+ * @param windSpeed  Sustained wind speed in m/s (typical: 10–40 m/s).
+ */
+export function computeWolfLoads(state: TowerState, windSpeed: number): LoadVector[] {
+  // Simplified drag: F ≈ 0.5 × ρ × v² × A_tributary (ρ_air = 1.2 kg/m³, A_trib = 1 m²)
+  const totalForce = 0.5 * 1.2 * windSpeed * windSpeed;
+  if (totalForce < 0.001) return [];
+  return heightProportionalLoads(state, totalForce, 'wolf');
+}
+
+/**
+ * Elephants — walk onto the roof and apply a point gravity load.
+ * @param count  Number of elephants (integer ≥ 1). Each weighs ~50 kN.
+ */
+export function computeElephantLoads(state: TowerState, count: number): LoadVector[] {
+  const ELEPHANT_WEIGHT_N = 50_000; // 5 tonnes × g ≈ 49 kN, round to 50 kN
+  const targets = roofNodes(state);
+  if (targets.length === 0) return [];
+  const forcePerNode = -(count * ELEPHANT_WEIGHT_N) / targets.length;
+  return targets.map(n => ({ actorKind: 'elephant' as LoadActorKind, nodeId: n.id, fx: 0, fy: forcePerNode }));
+}
+
+/**
+ * Banana bundles — stacked onto the roof node one at a time.
+ * @param count  Number of bundles (integer ≥ 1). Each weighs ~150 kg.
+ */
+export function computeBananaLoads(state: TowerState, count: number): LoadVector[] {
+  const BUNDLE_WEIGHT_N = 1_500; // 150 kg × g ≈ 1.47 kN, round to 1.5 kN
+  const targets = roofNodes(state);
+  if (targets.length === 0) return [];
+  const forcePerNode = -(count * BUNDLE_WEIGHT_N) / targets.length;
+  return targets.map(n => ({ actorKind: 'banana' as LoadActorKind, nodeId: n.id, fx: 0, fy: forcePerNode }));
+}
+
+/**
+ * Steady wind (left, right, or roof gust).
+ * @param direction  'wind-left' | 'wind-right' | 'wind-roof'
+ * @param magnitude  Total force in Newtons.
+ */
+export function computeWindLoads(
+  state: TowerState,
+  direction: 'wind-left' | 'wind-right' | 'wind-roof',
+  magnitude: number,
+): LoadVector[] {
+  if (direction === 'wind-roof') {
+    const targets = roofNodes(state);
+    if (targets.length === 0) return [];
+    const forcePerNode = -magnitude / targets.length; // downward
+    return targets.map(n => ({ actorKind: direction, nodeId: n.id, fx: 0, fy: forcePerNode }));
+  }
+  const sign = direction === 'wind-right' ? 1 : -1;
+  return heightProportionalLoads(state, magnitude * sign, direction);
+}
+
+/**
+ * Earthquake — floor-level inertia forces from horizontal base shaking.
+ *
+ * Educational formula:
+ *   PGA (g) ≈ 0.5 × 10^(Mw − 5.5) / max(distKm, 5) × soilFactor
+ *   F_floor  = floorMass × PGA × 9.81 (N)
+ *
+ * Soil factors: hard = 0.5, medium = 1.0, soft = 2.0
+ *
+ * @param Mw         Moment magnitude (0 – 9).
+ * @param distanceKm Source-to-site distance (km).
+ * @param soilType   'hard' | 'medium' | 'soft'
+ * @param direction  +1 = rightward, −1 = leftward (alternates each cycle).
+ */
+export function computeEarthquakeLoads(
+  state: TowerState,
+  Mw: number,
+  distanceKm: number,
+  soilType: 'hard' | 'medium' | 'soft',
+  direction = 1,
+): LoadVector[] {
+  const soilFactor = soilType === 'hard' ? 0.5 : soilType === 'medium' ? 1.0 : 2.0;
+  const PGA_g = (0.5 * Math.pow(10, Mw - 5.5)) / Math.max(distanceKm, 5) * soilFactor;
+  const PGA_ms2 = PGA_g * 9.81;
+  const FLOOR_MASS_KG = 2_000; // educational default per node
+
+  const free = freeNodes(state);
+  if (free.length === 0) return [];
+
+  return free.map(n => ({
+    actorKind: 'earthquake' as LoadActorKind,
+    nodeId: n.id,
+    fx: FLOOR_MASS_KG * PGA_ms2 * direction,
+    fy: 0,
+  }));
+}
+
+// ─── Dispatcher ───────────────────────────────────────────────────────────────
+
+/**
+ * Compute all LoadVectors for a single LoadActorState.
+ * Returns an empty array when the actor is inactive or has zero magnitude.
+ */
+export function computeActorLoads(state: TowerState, actor: LoadActorState): LoadVector[] {
+  if (!actor.active || actor.magnitude <= 0) return [];
+
+  switch (actor.kind) {
+    case 'monkey':
+      return computeMonkeyLoads(state, actor.magnitude, actor.targetStory);
+
+    case 'wolf':
+      return computeWolfLoads(state, actor.magnitude);
+
+    case 'elephant':
+      return computeElephantLoads(state, Math.max(1, Math.round(actor.magnitude)));
+
+    case 'banana':
+      return computeBananaLoads(state, Math.max(1, Math.round(actor.magnitude)));
+
+    case 'wind-left':
+      return computeWindLoads(state, 'wind-left', actor.magnitude);
+
+    case 'wind-right':
+      return computeWindLoads(state, 'wind-right', actor.magnitude);
+
+    case 'wind-roof':
+      return computeWindLoads(state, 'wind-roof', actor.magnitude);
+
+    case 'lightning':
+      // Lightning modifies capacity, not forces — handled separately in applyLoadActors.
+      return [];
+
+    case 'earthquake': {
+      const soilIndex = Math.round(actor.params?.soilType ?? 1);
+      const soil = (['hard', 'medium', 'soft'] as const)[Math.max(0, Math.min(2, soilIndex))];
+      const dir = actor.params?.direction ?? 1;
+      return computeEarthquakeLoads(
+        state, actor.magnitude,
+        actor.params?.distanceKm ?? 20,
+        soil, dir,
+      );
+    }
+
+    default:
+      return [];
+  }
+}
+
+// ─── State mutation ───────────────────────────────────────────────────────────
+
+/**
+ * Apply all active load actors to a base TowerState and return a modified copy.
+ *
+ * Steps:
+ *   1. Zero out all node loads (fx, fy = 0).
+ *   2. Accumulate LoadVectors from every active actor onto the matching nodes.
+ *   3. If a lightning actor is active, reduce the targeted member's capacity.
+ */
+export function applyLoadActors(base: TowerState, actors: LoadActorState[]): TowerState {
+  // ── Step 1: reset node loads ──────────────────────────────────────────────
+  let state: TowerState = {
+    ...base,
+    nodes: base.nodes.map(n => ({ ...n, fx: 0, fy: 0 })),
+  };
+
+  // ── Step 2: accumulate forces ─────────────────────────────────────────────
+  const allLoads: LoadVector[] = actors.flatMap(a => computeActorLoads(state, a));
+
+  const fxMap: Record<string, number> = {};
+  const fyMap: Record<string, number> = {};
+  for (const lv of allLoads) {
+    fxMap[lv.nodeId] = (fxMap[lv.nodeId] ?? 0) + lv.fx;
+    fyMap[lv.nodeId] = (fyMap[lv.nodeId] ?? 0) + lv.fy;
+  }
+
+  state = {
+    ...state,
+    nodes: state.nodes.map(n => ({
+      ...n,
+      fx: fxMap[n.id] ?? 0,
+      fy: fyMap[n.id] ?? 0,
+    })),
+  };
+
+  // ── Step 3: lightning damage ──────────────────────────────────────────────
+  const lightning = actors.find(a => a.kind === 'lightning' && a.active && a.magnitude > 0);
+  if (lightning) {
+    const damageFraction = Math.max(0, Math.min(1, lightning.params?.damageFraction ?? 0.5));
+    const targetIdx = Math.floor(lightning.params?.targetMemberIndex ?? 0);
+    const activeMembers = state.members.filter(m => m.active && !m.isGhost);
+    if (targetIdx >= 0 && targetIdx < activeMembers.length) {
+      const targetId = activeMembers[targetIdx].id;
+      state = {
+        ...state,
+        members: state.members.map(m =>
+          m.id === targetId
+            ? {
+                ...m,
+                tensileCapacity: m.tensileCapacity * (1 - damageFraction),
+                compressiveCapacity: m.compressiveCapacity * (1 - damageFraction),
+              }
+            : m,
+        ),
+      };
+    }
+  }
+
+  return state;
+}
+
+// ─── Failure search ───────────────────────────────────────────────────────────
+
+/**
+ * Binary-search for the maximum safe load magnitude of a given actor.
+ *
+ * Ramps the target actor from 0 → maxMagnitude, calling solve() at each step,
+ * and returns the highest safe magnitude and first failed member.
+ *
+ * @param base           Base tower state (no loads applied).
+ * @param actors         Current actor list (all may be active simultaneously).
+ * @param rampActorKind  Which actor to ramp (its magnitude is overridden each iteration).
+ * @param maxMagnitude   Upper bound for the binary search (default: 50 000 N or Mw=9).
+ * @param iterations     Number of bisection iterations (default: 24 → ~6× precision).
+ */
+export function findFailurePoint(
+  base: TowerState,
+  actors: LoadActorState[],
+  rampActorKind: LoadActorKind,
+  maxMagnitude = 50_000,
+  iterations = 24,
+): FailureResult {
+  // Quick mechanism check
+  const zeroActors = actors.map(a =>
+    a.kind === rampActorKind ? { ...a, active: true, magnitude: 0 } : a,
+  );
+  const baseResult = solve(applyLoadActors(base, zeroActors));
+  if (baseResult.isMechanism) {
+    return {
+      failureLoad: 0,
+      memberId: null,
+      mode: 'mechanism',
+      description: 'Structure is a mechanism — it cannot carry any load. Add diagonal bracing!',
+      suggestion: 'Add at least one diagonal brace to every rectangular bay.',
+    };
+  }
+
+  let lo = 0;
+  let hi = maxMagnitude;
+
+  for (let iter = 0; iter < iterations; iter++) {
+    const mid = (lo + hi) / 2;
+    const testActors = actors.map(a =>
+      a.kind === rampActorKind ? { ...a, active: true, magnitude: mid } : a,
+    );
+    const result = solve(applyLoadActors(base, testActors));
+
+    if (result.isMechanism || result.safetyFactor < 1.0) {
+      hi = mid;
+    } else {
+      lo = mid;
+    }
+  }
+
+  const failureLoad = lo;
+
+  // Solve once at the failing upper bound to get accurate failure metadata.
+  const failActors = actors.map(a =>
+    a.kind === rampActorKind ? { ...a, active: true, magnitude: hi } : a,
+  );
+  const failResult = solve(applyLoadActors(base, failActors));
+
+  // Find the first member that actually failed (util ≥ 1 or buckled).
+  const failedEntry = Object.values(failResult.members)
+    .filter(r => r.utilization >= 1.0 || r.hasBuckled)
+    .sort((a, b) => b.utilization - a.utilization)[0] ?? null;
+
+  const failedId = failedEntry?.memberId ?? failResult.firstFailedMemberId ?? null;
+  const mr = failedEntry ?? (failedId ? failResult.members[failedId] : null);
+
+  let mode: FailureResult['mode'] = 'compression';
+  if (failResult.isMechanism) mode = 'mechanism';
+  else if (mr?.hasBuckled) mode = 'buckling';
+  else if (mr?.isTension) mode = 'tension';
+  else mode = 'compression';
+
+  const kN = (failureLoad / 1000).toFixed(2);
+
+  return {
+    failureLoad,
+    memberId: failedId,
+    mode,
+    description: failedId
+      ? `First failure at ${kN} kN — member ${failedId.slice(0, 8)} (${mode})`
+      : `Maximum safe load: ${kN} kN (no member reached capacity)`,
+    suggestion: failResult.repairSuggestion || 'Reinforce the highest-utilization member.',
+  };
+}
