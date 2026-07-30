@@ -1,0 +1,285 @@
+The repository audit is accepted.
+
+Preserve the current React/Vite route shell as the working baseline. Do not replace the repository, restart the app, or import a different frontend. The current shell may remain, but its placeholder project internals must be replaced incrementally.
+
+Complete Task #4 first, write the three audit documents, run the current app, and create a checkpoint named:
+
+audit-complete
+
+Do not execute the Candy Tower vertical slice as one monolithic task. Replace Task #5 with the following six blocked, sequential tasks. Each task must pass its acceptance criteria and create a checkpoint before the next begins.
+
+TASK 5A — TEST HARNESS AND CANDY TOWER DATA MODEL
+
+1. Add working unit-test and browser-test scripts.
+2. Test that all 19 current project routes open.
+3. Add a pure Candy Tower data model containing:
+   - nodes
+   - members
+   - supports
+   - materials
+   - external loads
+   - costs
+   - active doll
+   - simulation state
+4. Add typed JSDoc or TypeScript interfaces for:
+   - TowerNode
+   - TowerMember
+   - TowerSupport
+   - LoadVector
+   - MaterialDefinition
+   - SolverResult
+   - FailureResult
+5. Add undo, redo, save, restore, and reset state support.
+6. Do not change the visible Candy Tower behavior during this task.
+7. Run all tests and create checkpoint:
+
+candy-model-and-tests
+
+TASK 5B — CONSTRUCTABLE SVG TOWER EDITOR
+
+Replace the slider-only tower drawing with a true construction workspace.
+
+Required behavior:
+
+1. Display a parts yard containing loose draggable:
+   - vertical columns
+   - horizontal beams
+   - diagonal braces
+   - floor platforms
+   - marshmallow joints
+   - foundations
+2. The learner must drag pieces from the yard into the tower workspace.
+3. Structural nodes must visibly snap to a grid.
+4. Member endpoints must remain draggable after placement.
+5. Brace angle must be calculated from the endpoints:
+
+   dx = x2 - x1
+   dy = y2 - y1
+   L = sqrt(dx^2 + dy^2)
+   theta = atan2(abs(dy), abs(dx))
+
+6. Remove the primary Brace Angle slider. The geometry must determine the angle.
+7. In Builder Challenge mode, diagonal braces must be between 45 degrees and 80 degrees. Reject invalid placement with an understandable visual message.
+8. Moving a brace endpoint must immediately update:
+   - brace angle
+   - brace length
+   - material cost
+   - the displayed geometry equation
+9. Allow:
+   - select
+   - move
+   - rotate through endpoint movement
+   - delete
+   - ghost
+   - restore
+   - duplicate
+   - strengthen with additional candy layers
+   - change candy material
+10. An unbraced rectangular story must visibly be recognized as unstable.
+11. Support one through six stories.
+12. Add keyboard-accessible alternatives for drag actions.
+13. Create checkpoint:
+
+constructable-candy-tower
+
+TASK 5C — REAL TWO-DIMENSIONAL TRUSS SOLVER
+
+Implement the tower calculations as pure tested functions. Do not calculate physics inside React render components.
+
+Use a simplified educational two-dimensional pin-jointed truss model:
+
+1. Each node has x and y degrees of freedom.
+2. Each member has:
+   - length
+   - area
+   - elastic modulus
+   - tension strength
+   - compression strength
+   - price
+3. Assemble and solve the global stiffness equation:
+
+   K u = F
+
+4. Detect a singular stiffness matrix and report a mechanism or unstable structure.
+5. Calculate for every member:
+   - axial force
+   - tension or compression
+   - stress = force / area
+   - displacement
+   - utilization
+   - safety factor
+6. For compression members, include a clearly labeled simplified buckling check:
+
+   Pcr = pi^2 E I / (K L)^2
+
+7. Calculate:
+   - support reactions
+   - total displacement
+   - overturning moment
+   - resisting moment
+   - material cost
+   - first failed member
+   - reason for failure
+8. The displayed safety factor must come from this member graph and solver. It must not be a hard-coded formula based only on sliders.
+9. Required unit tests:
+   - Pythagorean 3-4-5 brace
+   - symmetric supported triangle
+   - unbraced rectangle detected as a mechanism
+   - braced rectangle solves
+   - force components match Fx = Fd dx/L and Fy = Fd dy/L
+   - increasing member area lowers stress
+   - increasing brace length increases cost
+   - excessive compression triggers buckling or compression failure
+10. Create checkpoint:
+
+candy-tower-solver
+
+TASK 5D — ANIMATED LOAD ACTORS AND FAILURE
+
+Implement numeric external loads that are also animated actors.
+
+Required actors:
+
+1. Giant monkey:
+   - walks to the tower
+   - leans against a selected story
+   - pushes horizontally
+   - displays the numeric force and force arrow
+2. Wolf:
+   - inhales
+   - blows animated gusts
+   - applies a distributed lateral load over the tower height
+3. Elephants:
+   - walk onto the roof or selected floor
+   - apply point gravity loads
+4. Bananas:
+   - stack one bundle at a time
+   - visibly increase vertical load
+5. Multiple winds:
+   - left wind
+   - right wind
+   - roof gust
+   - each shown separately and combined as a resultant
+6. Lightning:
+   - animated flash and strike
+   - identify the struck member
+   - optionally apply a clearly labeled educational damage factor to that member
+7. Earthquake:
+   - base visibly shakes
+   - scenario through Mw 9.0
+   - equivalent floor force based on floor mass and selected educational ground acceleration
+   - magnitude, distance, ground type, and duration remain separate settings
+
+Test animation must show:
+
+1. loads arriving or increasing
+2. force arrows appearing
+3. the tower deforming progressively
+4. member utilization changing from green to yellow to red
+5. the first failed member cracking
+6. member failure or global instability
+7. the active doll reacting:
+   - observing
+   - warning
+   - celebrating
+   - surprised
+
+Each actor must correspond to a numeric LoadVector. No animation may be merely decorative.
+
+Create checkpoint:
+
+animated-candy-loads
+
+TASK 5E — ALL SIX FUNCTIONAL TABS, DOLL, MATH, AND OPTIMIZATION
+
+Implement every tab fully.
+
+BUILD
+- construct from the parts yard
+- inspect and edit members
+- show live material cost
+
+TEST
+- choose and animate external loads
+- pause, play, step, reset
+- show first failure and maximum safe load
+- show a repair suggestion
+
+MATH
+- use the actual current structure and current solver result
+- show numerical substitution for:
+  c^2 = x^2 + y^2
+  Fx = Fd dx/L
+  Fy = Fd dy/L
+  stress = F/A
+  Pcr = pi^2 E I / (K L)^2
+  overturning moment
+  resisting moment
+- clicking a formula must highlight the related structural parts and force arrows
+
+WORKED EXAMPLE
+- generate a complete worked problem from the child’s current tower
+- include current dimensions, loads, member force, stress, safety factor, units, and answer
+- do not use fixed unrelated text
+
+CALCULUS
+- derivative:
+  dc/dx = x/c
+- integral:
+  total wind force = integral of q(y) dy
+- partial derivatives:
+  partial overturning moment / partial wind
+  partial overturning moment / partial height
+- demonstrate each with small actual numerical changes from the current design
+- animate the before-and-after change
+
+OPTIMIZE
+- minimize material cost subject to:
+  safety factor >= selected requirement
+  displacement <= selected limit
+  all required floors and height preserved
+- offer a cancelable computer reference search
+- show which members the computer changed and why
+- allow the child to beat the computer
+- never silently replace the child’s design
+
+DOLL
+- active doll must be visible at useful scale
+- doll must use the saved outfit
+- doll poses must change during building, testing, failure, and success
+- doll cosmetics must not alter physics
+
+Create checkpoint:
+
+candy-tower-complete-tabs
+
+TASK 5F — VERTICAL-SLICE QA AND DEMONSTRATION
+
+1. Complete every item in the Candy Tower acceptance checklist.
+2. Run all unit tests.
+3. Run all browser tests.
+4. Verify no console errors.
+5. Verify state persists after reload.
+6. Verify reduced-motion and mute settings.
+7. Demonstrate in the browser:
+   - construct a two-story tower from loose parts
+   - change a brace from 45 degrees to a steeper valid angle by moving its endpoint
+   - show the formula and cost changing
+   - remove a brace and demonstrate a mechanism
+   - restore it
+   - animate the monkey push
+   - animate the wolf wind
+   - add bananas and elephants
+   - run lightning and Mw 9.0 earthquake scenarios
+   - show a safe design
+   - show a failing design
+   - identify the first failed member
+   - open and demonstrate every tab
+   - show the doll reacting
+   - run optimization
+8. Provide screenshots or a recording of each major function.
+9. Create checkpoint:
+
+candy-tower-vertical-slice-passed
+
+Stop after Task 5F. Do not modify Beam Bridge, Suspension Bridge, or any other project until I approve the completed Candy Tower vertical slice.
