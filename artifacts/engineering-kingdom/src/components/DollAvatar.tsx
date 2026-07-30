@@ -3,11 +3,12 @@ import type { DollState } from '@/lib/stateStore';
 interface DollAvatarProps {
   doll: DollState;
   size?: number;
-  showPose?: 'idle' | 'wave' | 'celebrate' | 'inspect';
+  showPose?: 'idle' | 'wave' | 'celebrate' | 'inspect' | 'measuring';
 }
 
 export default function DollAvatar({ doll, size = 64, showPose = 'idle' }: DollAvatarProps) {
-  const armAngle = showPose === 'wave' ? -45 : showPose === 'celebrate' ? -90 : 0;
+  const leftArmAngle  = showPose === 'wave' ? -45 : showPose === 'celebrate' ? -90 : showPose === 'measuring' ? -70 : 0;
+  const rightArmAngle = showPose === 'celebrate' ? 90 : showPose === 'measuring' ? 70 : 0;
   
   return (
     <svg
@@ -79,10 +80,16 @@ export default function DollAvatar({ doll, size = 64, showPose = 'idle' }: DollA
       <rect x="40" y="45" width="20" height="25" fill={getShirtColor(doll.shirt)} stroke="#000" strokeWidth="1" rx="2" />
       
       {/* Arms */}
-      <g transform={`rotate(${armAngle} 40 50)`}>
+      <g transform={`rotate(${leftArmAngle} 40 50)`}>
         <rect x="32" y="48" width="8" height="18" fill={doll.skin} stroke="#000" strokeWidth="1" rx="4" />
       </g>
-      <rect x="60" y="48" width="8" height="18" fill={doll.skin} stroke="#000" strokeWidth="1" rx="4" />
+      <g transform={`rotate(${-rightArmAngle} 60 50)`}>
+        <rect x="60" y="48" width="8" height="18" fill={doll.skin} stroke="#000" strokeWidth="1" rx="4" />
+      </g>
+      {/* Measuring tape — shown when pose === 'measuring' */}
+      {showPose === 'measuring' && (
+        <line x1="25" y1="36" x2="75" y2="36" stroke="#f59e0b" strokeWidth="2" strokeDasharray="4 2" opacity="0.85" />
+      )}
       
       {/* Tool in hand */}
       {doll.tool.includes('wrench') && (

@@ -18,6 +18,7 @@ interface ProjectShellProps {
   safetyFactor?: number;
   cost?: number;
   score?: number;
+  dollPose?: 'idle' | 'wave' | 'celebrate' | 'inspect' | 'measuring';
 }
 
 export default function ProjectShell({
@@ -32,6 +33,7 @@ export default function ProjectShell({
   safetyFactor,
   cost,
   score,
+  dollPose = 'idle',
 }: ProjectShellProps) {
   const [state] = useAppState();
   const activeDoll = state.dolls[state.activeDollIndex];
@@ -43,7 +45,7 @@ export default function ProjectShell({
       <div className="bg-card border-b-2 border-card-border p-4">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <DollAvatar doll={activeDoll} size={48} />
+            <DollAvatar doll={activeDoll} size={48} showPose={dollPose} />
             <div>
               <h1 className="text-2xl font-bold text-foreground">{title}</h1>
               <p className="text-sm text-muted-foreground">Project: {projectId}</p>
