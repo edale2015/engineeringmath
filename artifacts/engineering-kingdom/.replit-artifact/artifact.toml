@@ -1,0 +1,27 @@
+kind = "web"
+previewPath = "/"
+title = "Engineering Kingdom"
+version = "1.0.0"
+id = "artifacts/engineering-kingdom"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 23201
+
+[services.development]
+run = "pnpm --filter @workspace/engineering-kingdom run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/engineering-kingdom", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/engineering-kingdom/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "23201"
+BASE_PATH = "/"
