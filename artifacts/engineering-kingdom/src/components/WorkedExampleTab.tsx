@@ -65,7 +65,12 @@ export default function WorkedExampleTab({ towerState, solverResult }: WorkedExa
   const wind = measuredWind(towerState);
   const example = useMemo(() => {
     if (!solverResult || solverResult.isMechanism) return null;
-    return generateWorkedExample(towerState, solverResult, wind || 2000);
+    try {
+      return generateWorkedExample(towerState, solverResult, wind || 2000);
+    } catch (err) {
+      console.error('[WorkedExampleTab] generateWorkedExample threw:', err);
+      return null;
+    }
   }, [towerState, solverResult, wind]);
 
   // Guard states

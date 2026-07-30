@@ -342,13 +342,12 @@ export function solve(state: TowerState): SolverResult {
     displacements[nodeIds[i]] = v(ux, uy);
   }
 
-  // Overall SF: min of member SF and overturning SF
-  const overturningSF = (overturningMoment > 0 && resistingMoment > 0)
-    ? resistingMoment / overturningMoment : Infinity;
-  const governingSF = Math.min(
-    isFinite(minSF) ? minSF : 999,
-    isFinite(overturningSF) ? overturningSF : 999,
-  );
+  // Overall SF: governed by member capacity.
+  // NOTE: overturningSF (resistingMoment / overturningMoment) equals 1.0 by
+  // static equilibrium and is kept as an informational metric only — it does NOT
+  // govern the overall SF. Real overturning checks require self-weight (gravity
+  // loads), which are not yet modelled.
+  const governingSF = isFinite(minSF) ? minSF : 999;
 
   return {
     isStable: true, isMechanism: false, mechanismReason: '',

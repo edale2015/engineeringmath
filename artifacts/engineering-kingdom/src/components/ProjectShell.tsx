@@ -2,7 +2,7 @@ import { useState, ReactNode } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { useAppState } from '@/lib/stateStore';
+import { useAppState, updatePreferences } from '@/lib/stateStore';
 import DollAvatar from './DollAvatar';
 import LearningLensSelector from './LearningLensSelector';
 
@@ -37,7 +37,10 @@ export default function ProjectShell({
 }: ProjectShellProps) {
   const [state] = useAppState();
   const activeDoll = state.dolls[state.activeDollIndex];
-  const [activeTab, setActiveTab] = useState('build');
+  const initialTab = (typeof window !== 'undefined'
+    ? new URLSearchParams(window.location.search).get('tab') ?? 'build'
+    : 'build');
+  const [activeTab, setActiveTab] = useState(initialTab);
 
   return (
     <div className="min-h-screen bg-background">
@@ -84,6 +87,26 @@ export default function ProjectShell({
             )}
 
             <LearningLensSelector />
+
+            {/* Settings toggle — sound & reduced-motion */}
+            <div className="flex items-center gap-1 px-2 py-1 bg-muted rounded-lg text-xs">
+              <button
+                title={state.preferences.soundEnabled ? 'Mute' : 'Unmute'}
+                onClick={() => updatePreferences({ soundEnabled: !state.preferences.soundEnabled })}
+                className="px-1.5 py-0.5 rounded hover:bg-background transition"
+                data-testid="toggle-sound"
+              >
+                {state.preferences.soundEnabled ? '🔊' : '🔇'}
+              </button>
+              <button
+                title={state.preferences.reducedMotion ? 'Normal speed' : 'Slow animations'}
+                onClick={() => updatePreferences({ reducedMotion: !state.preferences.reducedMotion })}
+                className={`px-1.5 py-0.5 rounded transition font-mono ${state.preferences.reducedMotion ? 'bg-primary text-primary-foreground' : 'hover:bg-background'}`}
+                data-testid="toggle-reduced-motion"
+              >
+                🐢
+              </button>
+            </div>
           </div>
         </div>
       </div>

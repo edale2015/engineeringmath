@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useEffect } from 'react';
 import ProjectShell from '@/components/ProjectShell';
 import TrussCanvas, { totalCost } from '@/components/TrussCanvas';
 import TestTab from '@/components/TestTab';
@@ -7,12 +7,43 @@ import WorkedExampleTab from '@/components/WorkedExampleTab';
 import CalculusTab from '@/components/CalculusTab';
 import OptimizeTab from '@/components/OptimizeTab';
 import { useTowerState } from '@/lib/hooks/useTowerState';
+import { DEMO_STATES } from '@/lib/candyTowerDemoStates';
+import { solve, applyWindLoad } from '@/lib/engines/trussEngine';
 import type { SolverResult } from '@/lib/engines/towerModel';
 
+/**
+ * Returns a pre-built demo tower when ?demo=N is present in the URL.
+ * Pass storageKey=undefined to avoid overwriting the child's real design.
+ */
+function useDemoParam() {
+  if (typeof window === 'undefined') return { demoState: undefined, isDemo: false };
+  const demoN = new URLSearchParams(window.location.search).get('demo');
+  const demoState = demoN ? DEMO_STATES[demoN] : undefined;
+  return { demoState, isDemo: !!demoState };
+}
+
 export default function CandyTower() {
-  const towerHook = useTowerState();
+  const { demoState, isDemo } = useDemoParam();
+  const towerHook = useTowerState(demoState, isDemo ? undefined : 'candy-tower-design');
   const { state } = towerHook;
   const [solverResult, setSolverResult] = useState<SolverResult | null>(null);
+
+  /**
+   * Eagerly compute the solver result whenever the tower state changes.
+   * This ensures Math / Example / Calculus / Optimize tabs always have a
+   * result even when the Build tab (and TrussCanvas) is not mounted.
+   * TrussCanvas.onSolverResult will call setSolverResult again with the
+   * exact wind-slider value, which is fine — the last write wins.
+   */
+  useEffect(() => {
+    const activeMembers = state.members.filter(m => m.active && !m.isGhost);
+    if (activeMembers.length === 0) {
+      setSolverResult(null);
+      return;
+    }
+    const withWind = applyWindLoad(state, 2000); // default 2 kN wind
+    setSolverResult(solve(withWind));
+  }, [state]);
 
   // Accepts null so that clearing all members resets SF to 0 in the header
   const handleSolverResult = useCallback((r: SolverResult | null) => {

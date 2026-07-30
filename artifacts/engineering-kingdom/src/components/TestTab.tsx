@@ -257,7 +257,8 @@ export default function TestTab({ towerState }: TestTabProps) {
       return;
     }
 
-    const tickRate = isSlowMo ? TICK_MS * 4 : TICK_MS;
+    const reducedMotion = getState().preferences.reducedMotion;
+    const tickRate = (isSlowMo || reducedMotion) ? TICK_MS * 4 : TICK_MS;
     const rampStep = tickRate / (RAMP_DURATION_S * 1000);
 
     intervalRef.current = window.setInterval(() => {

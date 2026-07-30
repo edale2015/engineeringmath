@@ -327,6 +327,12 @@ export function importProgress(json: string): void {
   stateStore.importProgress(json);
 }
 
+export function updatePreferences(updates: Partial<UserPreferences>): void {
+  stateStore.setState({
+    preferences: { ...stateStore.getState().preferences, ...updates },
+  });
+}
+
 export function useAppState(): [AppState, (partial: Partial<AppState>) => void] {
   const [state, setLocalState] = useState<AppState>(stateStore.getState());
 

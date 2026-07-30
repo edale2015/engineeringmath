@@ -3,6 +3,8 @@
  *
  * Wraps TowerState in a history stack so every mutation is undoable.
  * All state transitions are pure: the hook never mutates snapshots in-place.
+ *
+ * Pass `storageKey` to enable automatic localStorage persistence.
  */
 import { useState, useCallback } from 'react';
 import { TowerState, createDefaultTowerState } from '../engines/towerModel';
@@ -36,8 +38,20 @@ export interface UseTowerStateReturn {
   historyLength: number;
 }
 
-export function useTowerState(initial?: TowerState): UseTowerStateReturn {
-  const initialState = initial ?? createDefaultTowerState();
+function loadFromStorage(key: string, fallback: TowerState): TowerState {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) return JSON.parse(raw) as TowerState;
+  } catch {
+    // ignore
+  }
+  return fallback;
+}
+
+export function useTowerState(initial?: TowerState, storageKey?: string): UseTowerStateReturn {
+  const initialState = storageKey
+    ? loadFromStorage(storageKey, initial ?? createDefaultTowerState())
+    : (initial ?? createDefaultTowerState());
 
   // past[0] is oldest, past[past.length-1] is the entry just before present
   const [past, setPast] = useState<TowerState[]>([]);
@@ -45,13 +59,16 @@ export function useTowerState(initial?: TowerState): UseTowerStateReturn {
   const [future, setFuture] = useState<TowerState[]>([]);
 
   const dispatch = useCallback((newState: TowerState, _label?: string) => {
+    if (storageKey) {
+      try { localStorage.setItem(storageKey, JSON.stringify(newState)); } catch { /* quota */ }
+    }
     setPast(prev => {
       const next = [...prev, present];
       return next.length > MAX_HISTORY ? next.slice(next.length - MAX_HISTORY) : next;
     });
     setPresent(newState);
     setFuture([]);
-  }, [present]);
+  }, [present, storageKey]);
 
   const undo = useCallback(() => {
     setPast(prev => {
