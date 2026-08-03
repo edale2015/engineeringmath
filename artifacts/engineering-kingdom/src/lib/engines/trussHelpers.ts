@@ -82,6 +82,27 @@ export function totalCost(state: TowerState): number {
     }, 0);
 }
 
+/** Refresh the serialised geometry/cost fields after any construction edit. */
+export function withDerivedMemberData(state: TowerState): TowerState {
+  return {
+    ...state,
+    members: state.members.map(member => {
+      const start = state.nodes.find(node => node.id === member.nodeAId);
+      const end = state.nodes.find(node => node.id === member.nodeBId);
+      const length = start && end ? memberLengthM(start, end) : 0;
+      return {
+        ...member,
+        startNodeId: member.nodeAId,
+        endNodeId: member.nodeBId,
+        type: member.kind,
+        layerCount: member.layers,
+        length,
+        cost: length * member.costPerMetre * member.layers,
+      };
+    }),
+  };
+}
+
 // ─── Instability detection ───────────────────────────────────────────────────
 
 /**

@@ -62,6 +62,12 @@ export interface TowerMember {
    * Ghost members do not enter the solver.
    */
   isGhost: boolean;
+  startNodeId?: string;
+  endNodeId?: string;
+  type?: MemberKind;
+  layerCount?: number;
+  length?: number;
+  cost?: number;
 }
 
 /** A boundary support (pin or roller) applied to a node. */
@@ -233,6 +239,11 @@ export interface TowerState {
   /** Id of the currently active doll (from stateStore). */
   activeDollId: string | null;
   simulation: SimulationState;
+}
+
+/** Serialisable construction state, kept separate from React rendering. */
+export interface TowerBuildState extends TowerState {
+  challengeMode?: boolean;
 }
 
 // ─── Default materials ────────────────────────────────────────────────────────
