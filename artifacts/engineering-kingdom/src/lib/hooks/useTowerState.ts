@@ -8,6 +8,8 @@
  */
 import { useState, useCallback } from 'react';
 import { TowerState, createDefaultTowerState } from '../engines/towerModel';
+import { loadProjectDesign, saveProjectDesign } from '../stateStore';
+import { withDerivedMemberData } from '../engines/trussHelpers';
 
 const MAX_HISTORY = 100;
 
@@ -34,18 +36,13 @@ export interface UseTowerStateReturn {
   restore: (snapshot: TowerStateSnapshot) => void;
   /** Reset to a clean default state (pushes undo entry). */
   reset: () => void;
+  reload: () => void;
   /** Number of entries in the undo stack. */
   historyLength: number;
 }
 
 function loadFromStorage(key: string, fallback: TowerState): TowerState {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw) return JSON.parse(raw) as TowerState;
-  } catch {
-    // ignore
-  }
-  return fallback;
+  return loadProjectDesign<TowerState>(key) ?? fallback;
 }
 
 export function useTowerState(initial?: TowerState, storageKey?: string): UseTowerStateReturn {
@@ -59,8 +56,9 @@ export function useTowerState(initial?: TowerState, storageKey?: string): UseTow
   const [future, setFuture] = useState<TowerState[]>([]);
 
   const dispatch = useCallback((newState: TowerState, _label?: string) => {
+    newState = withDerivedMemberData(newState);
     if (storageKey) {
-      try { localStorage.setItem(storageKey, JSON.stringify(newState)); } catch { /* quota */ }
+      saveProjectDesign(storageKey, newState);
     }
     setPast(prev => {
       const next = [...prev, present];
@@ -106,6 +104,12 @@ export function useTowerState(initial?: TowerState, storageKey?: string): UseTow
     dispatch(createDefaultTowerState(), 'reset');
   }, [dispatch]);
 
+  const reload = useCallback(() => {
+    if (!storageKey) return;
+    const saved = loadProjectDesign<TowerState>(storageKey);
+    if (saved) dispatch(saved, 'reload');
+  }, [dispatch, storageKey]);
+
   return {
     state: present,
     dispatch,
@@ -116,6 +120,7 @@ export function useTowerState(initial?: TowerState, storageKey?: string): UseTow
     save,
     restore,
     reset,
+    reload,
     historyLength: past.length,
   };
 }

@@ -70,6 +70,8 @@ export interface ProjectSession {
   parts: Record<string, PartState>;
   activeLoads: LoadActor[];
   lastResult?: AnalysisResult;
+  /** Project-owned serialisable editor state. */
+  savedDesign?: unknown;
 }
 
 export interface ProjectProgress {
@@ -317,6 +319,15 @@ export function resetProject(projectId: string): void {
 
 export function resetAll(): void {
   stateStore.resetAll();
+}
+
+export function saveProjectDesign(projectId: string, design: unknown): void {
+  stateStore.updateProjectSession(projectId, { savedDesign: structuredClone(design) });
+}
+
+export function loadProjectDesign<T>(projectId: string): T | undefined {
+  const design = stateStore.getState().projectSessions[projectId]?.savedDesign;
+  return design === undefined ? undefined : structuredClone(design) as T;
 }
 
 export function exportProgress(): string {

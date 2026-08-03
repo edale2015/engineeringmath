@@ -57,13 +57,17 @@ function buildMember(
     layers: 1, materialId: mat.id,
     costPerMetre: mat.costPerMetrePerLayer,
     active: true, isGhost: false,
+    startNodeId: nodeA.id, endNodeId: nodeB.id, type: kind,
+    layerCount: 1, length: memberLengthM(nodeA, nodeB),
+    cost: memberLengthM(nodeA, nodeB) * mat.costPerMetrePerLayer,
   };
 }
 
 /** Remove nodes that have no remaining active members. */
 function pruneUnusedNodes(state: TowerState): TowerState {
   const usedIds = new Set<string>();
-  state.members.filter(m => !m.isGhost).forEach(m => {
+  // Keep ghost endpoints so dotted removed parts remain visible/restorable.
+  state.members.forEach(m => {
     usedIds.add(m.nodeAId);
     usedIds.add(m.nodeBId);
   });
@@ -82,6 +86,7 @@ interface PartDef {
   /** [dx, dy] of nodeB relative to placement snap point (nodeA). */
   dxDy: [number, number];
   defaultMaterialId: string;
+  supportType?: 'pin' | 'roller-y';
 }
 
 const PART_DEFS: PartDef[] = [
@@ -90,7 +95,9 @@ const PART_DEFS: PartDef[] = [
   { kind: 'diagonal-left',  label: 'Brace /',      emoji: '🍭', description: 'Left-rising diagonal brace (45°–80°)', dxDy: [1, 1],  defaultMaterialId: 'candy-cane'  },
   { kind: 'diagonal-right', label: 'Brace \\',     emoji: '🍭', description: 'Right-rising diagonal brace',    dxDy: [-1, 1], defaultMaterialId: 'candy-cane'  },
   { kind: 'floor',          label: 'Floor',        emoji: '🧁', description: 'Floor platform',                  dxDy: [1, 0],  defaultMaterialId: 'chocolate'   },
-  { kind: 'foundation',     label: 'Foundation',   emoji: '🏗️', description: 'Ground foundation block',        dxDy: [1, 0],  defaultMaterialId: 'chocolate'   },
+  { kind: 'floor',          label: 'Marshmallow joint', emoji: '⚪', description: 'Soft candy joint connector', dxDy: [1, 0], defaultMaterialId: 'marshmallow' },
+  { kind: 'foundation',     label: 'Fixed support', emoji: '🔒', description: 'Fixed foundation support', dxDy: [1, 0], defaultMaterialId: 'chocolate', supportType: 'pin' },
+  { kind: 'foundation',     label: 'Roller support', emoji: '🛞', description: 'Rolling foundation support', dxDy: [1, 0], defaultMaterialId: 'chocolate', supportType: 'roller-y' },
 ];
 
 // Material colors
@@ -145,6 +152,7 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
   const [kbCursor, setKbCursor] = useState<Vec2 | null>(null);
   const [kbPart, setKbPart] = useState<PartDef | null>(null);
   const [windForce, setWindForce] = useState(2000); // N, default 2 kN
+  const [challengeMode, setChallengeMode] = useState(true);
 
   // Computed
   const cost = useMemo(() => totalCost(state), [state]);
@@ -222,7 +230,7 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
     const fakeB: TowerNode = { id: '', pos: posB, fx: 0, fy: 0 };
     if (part.kind === 'diagonal-left' || part.kind === 'diagonal-right') {
       const ang = braceAngleDeg(fakeA, fakeB);
-      if (!isBraceValid(ang)) {
+      if (challengeMode && !isBraceValid(ang)) {
         flash(`Brace angle ${ang.toFixed(0)}° is outside 45–80°. Try a different position! 🎯`);
         return;
       }
@@ -237,7 +245,7 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
     let supports = [...s.supports];
     if (part.kind === 'foundation' || posA.y === 0 || posB.y === 0) {
       if (!supports.some(sp => sp.nodeId === nA.id)) {
-        supports.push({ id: `sp-${genId()}`, nodeId: nA.id, type: 'pin' });
+        supports.push({ id: `sp-${genId()}`, nodeId: nA.id, type: part.supportType ?? 'pin' });
       }
       if (!supports.some(sp => sp.nodeId === nB.id)) {
         supports.push({ id: `sp-${genId()}`, nodeId: nB.id, type: 'roller-y' });
@@ -264,7 +272,7 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
         const fA: TowerNode = { id: '', pos: posA, fx: 0, fy: 0 };
         const fB: TowerNode = { id: '', pos: posB, fx: 0, fy: 0 };
         const ang = braceAngleDeg(fA, fB);
-        valid = isBraceValid(ang);
+        valid = !challengeMode || isBraceValid(ang);
         if (!valid) err = `${ang.toFixed(0)}° — needs 45°–80°`;
       }
       setMode({ ...mode, snapA: posA, snapB: posB, valid, err });
@@ -279,7 +287,7 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
       let valid = true; let err = '';
       if (member.kind === 'diagonal-left' || member.kind === 'diagonal-right') {
         const ang = braceAngleDeg(fA, fB);
-        valid = isBraceValid(ang);
+        valid = !challengeMode || isBraceValid(ang);
         if (!valid) err = `${ang.toFixed(0)}° — needs 45°–80°`;
       }
       if (posEq(newPos, otherNode.pos)) { valid = false; err = 'Endpoints must be different!'; }
@@ -356,8 +364,8 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
     const updated = s.members.map(m => {
       if (m.id !== memberId) return m;
       return which === 'A'
-        ? { ...m, nodeAId: newNode.id }
-        : { ...m, nodeBId: newNode.id };
+        ? { ...m, nodeAId: newNode.id, startNodeId: newNode.id }
+        : { ...m, nodeBId: newNode.id, endNodeId: newNode.id };
     });
     s = { ...s, members: updated };
     if (!oldNodeUsedElsewhere) {
@@ -373,7 +381,7 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
       const area = 0.04 * layers;
       const mat = getMat(m.materialId);
       return {
-        ...m, layers, area,
+        ...m, layers, layerCount: layers, area,
         tensileCapacity: mat.tensileStrength * area,
         compressiveCapacity: mat.compressiveStrength * area,
         // costPerMetre stays as per-layer rate; totalCost multiplies by layers
@@ -392,7 +400,7 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
         ...m, materialId: matId, modulus: mat.modulus,
         tensileCapacity: mat.tensileStrength * area,
         compressiveCapacity: mat.compressiveStrength * area,
-        costPerMetre: mat.costPerMetrePerLayer * m.layers,
+        costPerMetre: mat.costPerMetrePerLayer,
       };
     });
     dispatch({ ...state, members: updated }, 'change-material');
@@ -623,6 +631,12 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
         <Button size="sm" variant="outline" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">↩ Undo</Button>
         <Button size="sm" variant="outline" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↪ Redo</Button>
         <Button size="sm" variant="outline" onClick={towerHook.reset}>🗑 Clear All</Button>
+        <Button size="sm" variant="outline" onClick={() => { towerHook.save(); flash('Tower saved! 🍬'); }}>💾 Save</Button>
+        <Button size="sm" variant="outline" onClick={() => { towerHook.reload(); flash('Saved tower reloaded!'); }}>↻ Reload</Button>
+        <label className="flex items-center gap-1 text-xs font-semibold">
+          <input type="checkbox" checked={challengeMode} onChange={e => setChallengeMode(e.target.checked)} />
+          Builder Challenge
+        </label>
         {/* Wind load slider */}
         <div className="flex items-center gap-2 ml-auto">
           <span className="text-xs text-muted-foreground">🌬 Wind:</span>
@@ -670,7 +684,7 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
               const mat = getMat(part.defaultMaterialId);
               return (
                 <button
-                  key={part.kind}
+                  key={part.label}
                   className="flex items-center gap-2 rounded-lg border border-orange-200 bg-white hover:bg-orange-100 p-2 text-left text-xs cursor-grab active:cursor-grabbing select-none focus:outline-none focus:ring-2 focus:ring-orange-400 transition-colors"
                   onPointerDown={e => startYardDrag(e, part)}
                   onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') startKbPlacement(part); }}
@@ -770,6 +784,12 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
               </div>
               <span className="text-gray-500">Length</span>
               <span className="font-mono">{inspectorData.len.toFixed(2)} m</span>
+              <span className="text-gray-500">Start → End</span>
+              <span className="font-mono text-xs">({inspectorData.nA.pos.x}, {inspectorData.nA.pos.y}) → ({inspectorData.nB.pos.x}, {inspectorData.nB.pos.y})</span>
+              <span className="text-gray-500">dx / dy</span>
+              <span className="font-mono text-xs">{(inspectorData.nB.pos.x - inspectorData.nA.pos.x).toFixed(2)} / {(inspectorData.nB.pos.y - inspectorData.nA.pos.y).toFixed(2)} m</span>
+              <span className="text-gray-500">Angle</span>
+              <span className="font-mono">{braceAngleDeg(inspectorData.nA, inspectorData.nB).toFixed(1)}°</span>
               <span className="text-gray-500">Area</span>
               <span className="font-mono">{(inspectorData.m.area * 10000).toFixed(0)} cm²</span>
               <span className="text-gray-500">Layers</span>
