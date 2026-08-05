@@ -3,7 +3,7 @@
  * Loaded only when ?demo=N is present in the URL.
  */
 import { createDefaultTowerState, DEFAULT_MATERIALS } from './engines/towerModel';
-import type { TowerState } from './engines/towerModel';
+import type { TowerState, MemberKind } from './engines/towerModel';
 
 const CANDY = DEFAULT_MATERIALS.find(m => m.id === 'candy-cane')!;
 const CHOC  = DEFAULT_MATERIALS.find(m => m.id === 'chocolate')!;
@@ -12,7 +12,7 @@ function n(id: string, x: number, y: number) {
   return { id, pos: { x, y }, fx: 0, fy: 0 };
 }
 
-function mb(id: string, aId: string, bId: string, kind: string, mat = CANDY, layers = 2) {
+function mb(id: string, aId: string, bId: string, kind: MemberKind, mat = CANDY, layers = 2) {
   const area = 0.04 * layers;
   return {
     id, nodeAId: aId, nodeBId: bId, kind, area,

@@ -82,6 +82,10 @@ interface PartDef {
   /** [dx, dy] of nodeB relative to placement snap point (nodeA). */
   dxDy: [number, number];
   defaultMaterialId: string;
+  /** When true, places only a node (marshmallow joint marker) — no member created. */
+  nodeOnly?: boolean;
+  /** If set, places a support of this type at posA instead of creating a member. */
+  supportOnly?: 'pin' | 'roller-y' | 'roller-x';
 }
 
 const PART_DEFS: PartDef[] = [
@@ -91,14 +95,19 @@ const PART_DEFS: PartDef[] = [
   { kind: 'diagonal-right', label: 'Brace \\',     emoji: '🍭', description: 'Right-rising diagonal brace',    dxDy: [-1, 1], defaultMaterialId: 'candy-cane'  },
   { kind: 'floor',          label: 'Floor',        emoji: '🧁', description: 'Floor platform',                  dxDy: [1, 0],  defaultMaterialId: 'chocolate'   },
   { kind: 'foundation',     label: 'Foundation',   emoji: '🏗️', description: 'Ground foundation block',        dxDy: [1, 0],  defaultMaterialId: 'chocolate'   },
+  { kind: 'column',         label: 'Joint',        emoji: '🍡', description: 'Marshmallow joint — snap-point node', dxDy: [0, 0],  defaultMaterialId: 'marshmallow', nodeOnly: true },
+  { kind: 'foundation',     label: 'Pinned',       emoji: '🔺', description: 'Pinned support — fix both x and y at a node', dxDy: [0, 0], defaultMaterialId: 'chocolate', supportOnly: 'pin' },
+  { kind: 'foundation',     label: 'Roller',       emoji: '🔘', description: 'Roller support — fix y only, free to slide in x', dxDy: [0, 0], defaultMaterialId: 'chocolate', supportOnly: 'roller-y' },
 ];
 
 // Material colors
 const MAT_COLORS: Record<string, string> = {
   'candy-cane':  '#FF6B9D',
   'chocolate':   '#7B4F2A',
-  'marshmallow': '#F0E6D3',
+  'marshmallow': '#FFF5E4',
   'gummy-bear':  '#FF9F1C',
+  'wafer-stick': '#F5DEB3',
+  'licorice':    '#2D1B4E',
 };
 
 const KIND_STROKE: Record<MemberKind, number> = {
@@ -145,6 +154,9 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
   const [kbCursor, setKbCursor] = useState<Vec2 | null>(null);
   const [kbPart, setKbPart] = useState<PartDef | null>(null);
   const [windForce, setWindForce] = useState(2000); // N, default 2 kN
+  const [view, setView] = useState({ panX: 0, panY: 0, scale: 1 });
+  const [panStart, setPanStart] = useState<{ svgX: number; svgY: number; panX: number; panY: number } | null>(null);
+  const [panMoved, setPanMoved] = useState(false);
 
   // Computed
   const cost = useMemo(() => totalCost(state), [state]);
@@ -201,6 +213,28 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
     return () => window.removeEventListener('keydown', onKey);
   }, [mode, undo, redo, kbPart, kbCursor, state]);
 
+  // ── Zoom via non-passive wheel listener ────────────────────────────────
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    function onWheel(e: WheelEvent) {
+      e.preventDefault();
+      const rect = svg!.getBoundingClientRect();
+      const mouseX = (e.clientX - rect.left) * (CANVAS_W / rect.width);
+      const mouseY = (e.clientY - rect.top) * (CANVAS_H / rect.height);
+      const factor = e.deltaY < 0 ? 1.12 : 0.88;
+      setView(v => {
+        const newScale = Math.min(5, Math.max(0.25, v.scale * factor));
+        const gx = (mouseX - v.panX) / v.scale;
+        const gy = (mouseY - v.panY) / v.scale;
+        return { scale: newScale, panX: mouseX - gx * newScale, panY: mouseY - gy * newScale };
+      });
+    }
+    svg.addEventListener('wheel', onWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', onWheel);
+  }, []);
+
   // ── Placement helpers ───────────────────────────────────────────────────
 
   function getMat(id: string): MaterialDefinition {
@@ -217,6 +251,28 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
   }
 
   function placePartAt(part: PartDef, posA: Vec2, posB: Vec2) {
+    // Marshmallow joint: place node marker only, no structural member
+    if (part.nodeOnly) {
+      let s = state;
+      let n: TowerNode;
+      [n, s] = ensureNode(s, posA);
+      s = { ...s, nodes: s.nodes.map(nd => nd.id === n.id ? { ...nd, isJoint: true } : nd) };
+      dispatch(s, 'place-joint');
+      return;
+    }
+    if (part.supportOnly) {
+      let s = state;
+      let n: TowerNode;
+      [n, s] = ensureNode(s, posA);
+      // Only add if not already there
+      if (!s.supports.some(sp => sp.nodeId === n.id && sp.type === part.supportOnly)) {
+        const sp = { id: `sp-${genId()}`, nodeId: n.id, type: part.supportOnly };
+        s = { ...s, supports: [...s.supports, sp] };
+      }
+      dispatch(s, `place-${part.supportOnly}`);
+      setMode({ kind: 'idle' });
+      return;
+    }
     if (posEq(posA, posB)) { flash('Parts need two different endpoints!'); return; }
     const fakeA: TowerNode = { id: '', pos: posA, fx: 0, fy: 0 };
     const fakeB: TowerNode = { id: '', pos: posB, fx: 0, fy: 0 };
@@ -251,13 +307,43 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
 
   function pointerGridPos(e: React.PointerEvent<SVGSVGElement>): Vec2 {
     if (!svgRef.current) return { x: 0, y: 0 };
-    return clientToSVGGrid(e.clientX, e.clientY, svgRef.current);
+    const rect = svgRef.current.getBoundingClientRect();
+    const svgX = (e.clientX - rect.left) * (CANVAS_W / rect.width);
+    const svgY = (e.clientY - rect.top) * (CANVAS_H / rect.height);
+    // Undo view group transform before converting to model coords
+    const gx = (svgX - view.panX) / view.scale;
+    const gy = (svgY - view.panY) / view.scale;
+    return snapToGrid(svgToModel(gx, gy));
+  }
+
+  function svgCoords(e: React.PointerEvent<SVGSVGElement>): { svgX: number; svgY: number } {
+    if (!svgRef.current) return { svgX: 0, svgY: 0 };
+    const rect = svgRef.current.getBoundingClientRect();
+    return {
+      svgX: (e.clientX - rect.left) * (CANVAS_W / rect.width),
+      svgY: (e.clientY - rect.top) * (CANVAS_H / rect.height),
+    };
   }
 
   function onSVGPointerMove(e: React.PointerEvent<SVGSVGElement>) {
+    // Handle canvas pan
+    if (panStart) {
+      const { svgX, svgY } = svgCoords(e);
+      const dx = svgX - panStart.svgX;
+      const dy = svgY - panStart.svgY;
+      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+        setPanMoved(true);
+        setView(v => ({ ...v, panX: panStart.panX + dx, panY: panStart.panY + dy }));
+      }
+      return;
+    }
     const grid = pointerGridPos(e);
     if (mode.kind === 'yard-drag') {
       const posA = grid;
+      if (mode.part.nodeOnly || mode.part.supportOnly) {
+        setMode({ ...mode, snapA: posA, snapB: posA });
+        return;
+      }
       const posB = snapToGrid({ x: posA.x + mode.part.dxDy[0], y: posA.y + mode.part.dxDy[1] });
       let valid = true; let err = '';
       if (mode.part.kind === 'diagonal-left' || mode.part.kind === 'diagonal-right') {
@@ -288,6 +374,12 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
   }
 
   function onSVGPointerUp(e: React.PointerEvent<SVGSVGElement>) {
+    if (panStart) {
+      if (!panMoved) setMode({ kind: 'idle' }); // click on bg → deselect
+      setPanStart(null);
+      setPanMoved(false);
+      return;
+    }
     if (mode.kind === 'yard-drag') {
       if (mode.valid) placePartAt(mode.part, mode.snapA, mode.snapB);
       else flash(mode.err || 'Invalid placement');
@@ -303,9 +395,12 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
 
   function onSVGPointerDown(e: React.PointerEvent<SVGSVGElement>) {
     if (mode.kind === 'yard-drag' || mode.kind === 'endpoint-drag') return;
-    // Click on empty space → deselect
     if ((e.target as SVGElement).dataset.type === 'canvas-bg') {
-      setMode({ kind: 'idle' });
+      // Start pan tracking; deselect only if no movement (click, not drag)
+      const { svgX, svgY } = svgCoords(e);
+      setPanStart({ svgX, svgY, panX: view.panX, panY: view.panY });
+      setPanMoved(false);
+      e.currentTarget.setPointerCapture(e.pointerId);
     }
   }
 
@@ -426,7 +521,9 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
     e.preventDefault();
     if (!svgRef.current) return;
     const grid = clientToSVGGrid(e.clientX, e.clientY, svgRef.current);
-    const posB = snapToGrid({ x: grid.x + part.dxDy[0], y: grid.y + part.dxDy[1] });
+    const posB = (part.nodeOnly || part.supportOnly)
+      ? grid
+      : snapToGrid({ x: grid.x + part.dxDy[0], y: grid.y + part.dxDy[1] });
     setMode({ kind: 'yard-drag', part, snapA: grid, snapB: posB, valid: true, err: '' });
   }
 
@@ -502,19 +599,69 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
   function renderGhostPreview() {
     if (mode.kind !== 'yard-drag') return null;
     const pA = modelToSVG(mode.snapA);
+
+    // Support parts: show a support symbol preview
+    if (mode.part.supportOnly) {
+      const isPin = mode.part.supportOnly === 'pin';
+      return (
+        <g style={{ pointerEvents: 'none' }} opacity={0.8}>
+          {isPin
+            ? <polygon points={`${pA.x},${pA.y} ${pA.x - 10},${pA.y + 16} ${pA.x + 10},${pA.y + 16}`}
+                fill="#8B6914" stroke="#333" strokeWidth={1} />
+            : <circle cx={pA.x} cy={pA.y + 12} r={7} fill="#8B6914" stroke="#333" strokeWidth={1} />
+          }
+          <text x={pA.x} y={pA.y - 12} textAnchor="middle" fontSize={11} fill="#8B6914" fontWeight="bold">
+            {mode.part.label}
+          </text>
+        </g>
+      );
+    }
+    // Marshmallow joint: just a node-marker circle preview
+    if (mode.part.nodeOnly) {
+      return (
+        <g style={{ pointerEvents: 'none' }}>
+          <circle cx={pA.x} cy={pA.y} r={11} fill="#FFF5E4" stroke="#FF9F1C" strokeWidth={2.5} opacity={0.85} />
+          <text x={pA.x} y={pA.y - 17} textAnchor="middle" fontSize={11} fill="#FF9F1C" fontWeight="bold">Joint</text>
+        </g>
+      );
+    }
+
     const pB = modelToSVG(mode.snapB);
-    const col = mode.valid ? MAT_COLORS[mode.part.defaultMaterialId] : '#E63946';
+    const col = mode.valid ? (MAT_COLORS[mode.part.defaultMaterialId] ?? '#888') : '#E63946';
     const sw = KIND_STROKE[mode.part.kind];
+    // Compute live geometry labels
+    const fA: TowerNode = { id: '', pos: mode.snapA, fx: 0, fy: 0 };
+    const fB: TowerNode = { id: '', pos: mode.snapB, fx: 0, fy: 0 };
+    const len = memberLengthM(fA, fB);
+    const dx = mode.snapB.x - mode.snapA.x;
+    const dy = mode.snapB.y - mode.snapA.y;
+    const isDiag = mode.part.kind === 'diagonal-left' || mode.part.kind === 'diagonal-right';
+    const angle = isDiag ? braceAngleDeg(fA, fB) : null;
+    const mat = state.materials.find(m => m.id === mode.part.defaultMaterialId) ?? state.materials[0];
+    const costEst = len * mat.costPerMetrePerLayer;
+    const midX = (pA.x + pB.x) / 2;
+    const midY = (pA.y + pB.y) / 2;
+    const labelH = isDiag ? 58 : 42;
+
     return (
-      <g opacity={0.6} style={{ pointerEvents: 'none' }}>
+      <g opacity={0.85} style={{ pointerEvents: 'none' }}>
         <line x1={pA.x} y1={pA.y} x2={pB.x} y2={pB.y}
           stroke={col} strokeWidth={sw} strokeDasharray="8 4" strokeLinecap="round" />
         <circle cx={pA.x} cy={pA.y} r={6} fill={col} />
         <circle cx={pB.x} cy={pB.y} r={6} fill={col} />
-        {!mode.valid && (
-          <text x={(pA.x + pB.x) / 2} y={(pA.y + pB.y) / 2 - 12}
-            textAnchor="middle" fontSize={12} fill="#E63946" fontWeight="bold">
-            ⚠ {mode.err}
+        {/* Live geometry info box */}
+        <rect x={midX - 65} y={midY - labelH} width={130} height={labelH}
+          fill="white" opacity={0.9} rx={5} stroke="#ddd" strokeWidth={1} />
+        <text x={midX} y={midY - labelH + 14} textAnchor="middle" fontSize={10} fill="#555" fontWeight="bold">
+          {`dx=${dx.toFixed(1)}m  dy=${dy.toFixed(1)}m`}
+        </text>
+        <text x={midX} y={midY - labelH + 27} textAnchor="middle" fontSize={10} fill="#7B2FBE" fontWeight="bold">
+          {`L=${len.toFixed(2)}m   $${costEst.toFixed(0)}`}
+        </text>
+        {isDiag && (
+          <text x={midX} y={midY - labelH + 42} textAnchor="middle" fontSize={11}
+            fill={mode.valid ? '#06A77D' : '#E63946'} fontWeight="bold">
+            {mode.valid ? `✓ θ=${angle!.toFixed(1)}°` : `⚠ ${mode.err}`}
           </text>
         )}
       </g>
@@ -540,6 +687,20 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
           r={8} fill={col} opacity={0.8} />
       </g>
     );
+  }
+
+  function renderJointNodes() {
+    return state.nodes
+      .filter(n => n.isJoint)
+      .map(n => {
+        const { x, y } = modelToSVG(n.pos);
+        return (
+          <g key={`joint-${n.id}`} style={{ pointerEvents: 'none' }}>
+            <circle cx={x} cy={y} r={9} fill="#FFF5E4" stroke="#FF9F1C" strokeWidth={2.5} />
+            <text x={x} y={y + 1} textAnchor="middle" fontSize={8} fill="#FF9F1C" dy="0.35em">🍡</text>
+          </g>
+        );
+      });
   }
 
   function renderInstabilityWarnings() {
@@ -623,6 +784,7 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
         <Button size="sm" variant="outline" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">↩ Undo</Button>
         <Button size="sm" variant="outline" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↪ Redo</Button>
         <Button size="sm" variant="outline" onClick={towerHook.reset}>🗑 Clear All</Button>
+        <Button size="sm" variant="outline" onClick={() => setView({ panX: 0, panY: 0, scale: 1 })} title="Reset zoom and pan">⌂ View</Button>
         {/* Wind load slider */}
         <div className="flex items-center gap-2 ml-auto">
           <span className="text-xs text-muted-foreground">🌬 Wind:</span>
@@ -670,7 +832,7 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
               const mat = getMat(part.defaultMaterialId);
               return (
                 <button
-                  key={part.kind}
+                  key={part.label}
                   className="flex items-center gap-2 rounded-lg border border-orange-200 bg-white hover:bg-orange-100 p-2 text-left text-xs cursor-grab active:cursor-grabbing select-none focus:outline-none focus:ring-2 focus:ring-orange-400 transition-colors"
                   onPointerDown={e => startYardDrag(e, part)}
                   onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') startKbPlacement(part); }}
@@ -707,43 +869,49 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
             onPointerUp={onSVGPointerUp}
             onPointerDown={onSVGPointerDown}
           >
-            {/* Background */}
+            {/* Background — stays fixed so it always covers the full canvas */}
             <rect x={0} y={0} width={CANVAS_W} height={CANVAS_H}
               fill="#FDF6EC" data-type="canvas-bg" />
 
-            {/* Grid dots */}
-            {renderGrid()}
+            {/* Zoomable/pannable group */}
+            <g transform={`translate(${view.panX},${view.panY}) scale(${view.scale})`}>
+              {/* Grid dots */}
+              {renderGrid()}
 
-            {/* Ground strip */}
-            <rect x={0} y={GROUND_SVG_Y} width={CANVAS_W} height={CANVAS_H - GROUND_SVG_Y}
-              fill="#8B6914" opacity={0.15} data-type="canvas-bg" />
-            <line x1={0} y1={GROUND_SVG_Y} x2={CANVAS_W} y2={GROUND_SVG_Y}
-              stroke="#8B6914" strokeWidth={2} />
+              {/* Ground strip */}
+              <rect x={0} y={GROUND_SVG_Y} width={CANVAS_W} height={CANVAS_H - GROUND_SVG_Y}
+                fill="#8B6914" opacity={0.15} data-type="canvas-bg" />
+              <line x1={0} y1={GROUND_SVG_Y} x2={CANVAS_W} y2={GROUND_SVG_Y}
+                stroke="#8B6914" strokeWidth={2} />
 
-            {/* Support symbols */}
-            {renderSupports()}
+              {/* Support symbols */}
+              {renderSupports()}
 
-            {/* Ghost members */}
-            {state.members.filter(m => m.isGhost).map(m =>
-              renderMember(m, false)
-            )}
+              {/* Joint node markers */}
+              {renderJointNodes()}
 
-            {/* Active members */}
-            {state.members.filter(m => m.active && !m.isGhost).map(m =>
-              renderMember(m, mode.kind === 'selected' && mode.memberId === m.id)
-            )}
+              {/* Ghost members */}
+              {state.members.filter(m => m.isGhost).map(m =>
+                renderMember(m, false)
+              )}
 
-            {/* Instability warnings */}
-            {renderInstabilityWarnings()}
+              {/* Active members */}
+              {state.members.filter(m => m.active && !m.isGhost).map(m =>
+                renderMember(m, mode.kind === 'selected' && mode.memberId === m.id)
+              )}
 
-            {/* Drag previews */}
-            {renderGhostPreview()}
-            {renderEndpointDragPreview()}
+              {/* Instability warnings */}
+              {renderInstabilityWarnings()}
 
-            {/* Keyboard cursor */}
-            {renderKbCursor()}
+              {/* Drag previews */}
+              {renderGhostPreview()}
+              {renderEndpointDragPreview()}
 
-            {/* Arrow head marker */}
+              {/* Keyboard cursor */}
+              {renderKbCursor()}
+            </g>
+
+            {/* Arrow head marker (outside transform so it's not scaled) */}
             <defs>
               <marker id="arrowhead" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
                 <polygon points="0 0, 8 3, 0 6" fill="#FF6B35" />

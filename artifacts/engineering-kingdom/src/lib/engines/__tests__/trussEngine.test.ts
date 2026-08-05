@@ -405,3 +405,137 @@ describe('applyWindLoad helper', () => {
     expect(fxB + fxC).toBeCloseTo(6000, 0);
   });
 });
+
+// ─── Test 9: Increasing member layers increases cost ─────────────────────────
+//
+// Two identical single-column structures: one with 1 layer, one with 2 layers.
+// The 2-layer column has double the cost because costPerMetre × layers × length.
+
+import { totalCost } from '../trussHelpers';
+
+describe('Test 9 — increasing member layers increases cost', () => {
+  function columnWithLayers(layers: number): TowerState {
+    const area = 0.04 * layers;
+    const mat = CANDY;
+    const nA = node('A', 0, 0);
+    const nB = node('B', 0, 1);
+    const col: TowerMember = {
+      id: 'col', nodeAId: 'A', nodeBId: 'B', kind: 'column',
+      area, modulus: mat.modulus,
+      tensileCapacity: mat.tensileStrength * area,
+      compressiveCapacity: mat.compressiveStrength * area,
+      layers, materialId: mat.id,
+      costPerMetre: mat.costPerMetrePerLayer,
+      active: true, isGhost: false,
+    };
+    return state([nA, nB], [col], [pin('sA', 'A'), rollerX('sB', 'B')]);
+  }
+
+  it('double layers doubles cost', () => {
+    const c1 = totalCost(columnWithLayers(1));
+    const c2 = totalCost(columnWithLayers(2));
+    expect(c2).toBeCloseTo(c1 * 2, 3);
+  });
+
+  it('four layers costs four times as much as one layer', () => {
+    const c1 = totalCost(columnWithLayers(1));
+    const c4 = totalCost(columnWithLayers(4));
+    expect(c4).toBeCloseTo(c1 * 4, 3);
+  });
+});
+
+// ─── Test 12: Excess tension triggers tension failure ─────────────────────────
+//
+// Single horizontal bar: pin at A, roller-y at B, large rightward force at B.
+// tensileCapacity = tensileStrength × area = 20 MPa × 0.04 m² = 800 kN.
+// Apply 1 MN (> 800 kN) → utilization > 1, safetyFactor < 1.
+
+describe('Test 12 — excess tension triggers tension failure', () => {
+  function tensionBar(forceN: number): TowerState {
+    const nA = node('A', 0, 0);
+    const nB = node('B', 1, 0, forceN, 0); // horizontal tensile force
+    const mAB = member('bar', 'A', 'B');
+    const sA = pin('sA', 'A');
+    const sB = rollerY('sB', 'B'); // constrains y, free in x
+    return state([nA, nB], [mAB], [sA, sB]);
+  }
+
+  it('moderate tension: member is in tension and safetyFactor > 1', () => {
+    const r = solve(tensionBar(100_000)); // 100 kN, capacity = 800 kN
+    expect(r.members['bar']?.isTension).toBe(true);
+    expect(r.safetyFactor).toBeGreaterThan(1);
+  });
+
+  it('extreme tension exceeds capacity: utilization > 1 and safetyFactor < 1', () => {
+    const r = solve(tensionBar(1_000_000)); // 1 MN > 800 kN capacity
+    const bar = r.members['bar'];
+    expect(bar).toBeDefined();
+    expect(bar!.isTension).toBe(true);
+    expect(bar!.utilization).toBeGreaterThan(1);
+    expect(bar!.safetyFactor).toBeLessThan(1);
+  });
+
+  it('global safetyFactor < 1 when member fails in tension', () => {
+    const r = solve(tensionBar(1_000_000));
+    expect(r.safetyFactor).toBeLessThan(1);
+  });
+});
+
+// ─── Test 13: Removing a critical member changes the result ──────────────────
+//
+// Braced rectangle: removing the diagonal converts a stable frame to a mechanism.
+
+describe('Test 13 — removing a critical member changes the result', () => {
+  const nA = node('A', 0, 0);
+  const nB = node('B', 1, 0);
+  const nC = node('C', 0, 1, 500, 0);
+  const nD = node('D', 1, 1);
+  const mAB = member('AB', 'A', 'B');
+  const mAC = member('AC', 'A', 'C');
+  const mBD = member('BD', 'B', 'D');
+  const mCD = member('CD', 'C', 'D');
+  const mAD = { ...member('AD', 'A', 'D'), kind: 'diagonal-left' as const };
+  const sA = pin('sA', 'A');
+  const sB = rollerY('sB', 'B');
+
+  const braced   = state([nA, nB, nC, nD], [mAB, mAC, mBD, mCD, mAD], [sA, sB]);
+  const unbraced = state([nA, nB, nC, nD], [mAB, mAC, mBD, mCD],       [sA, sB]);
+
+  it('braced frame is stable', () => {
+    expect(solve(braced).isMechanism).toBe(false);
+  });
+
+  it('removing the diagonal causes a mechanism', () => {
+    expect(solve(unbraced).isMechanism).toBe(true);
+  });
+
+  it('safetyFactor drops from positive to zero when critical member removed', () => {
+    const sfBraced   = solve(braced).safetyFactor;
+    const sfUnbraced = solve(unbraced).safetyFactor;
+    expect(sfBraced).toBeGreaterThan(0);
+    expect(sfUnbraced).toBe(0);
+  });
+});
+
+// ─── Test 14: Unsupported structure fails clearly ────────────────────────────
+//
+// Single member with no supports: K is singular → isMechanism = true.
+
+describe('Test 14 — unsupported structure fails clearly', () => {
+  const nA = node('A', 0, 0, 0, -1000);
+  const nB = node('B', 0, 1);
+  const st = state([nA, nB], [member('col', 'A', 'B')], []); // no supports
+
+  it('unsupported structure returns isMechanism = true', () => {
+    const r = solve(st);
+    expect(r.isMechanism).toBe(true);
+  });
+
+  it('safetyFactor = 0 for unsupported structure', () => {
+    expect(solve(st).safetyFactor).toBe(0);
+  });
+
+  it('mechanismReason is descriptive (non-empty)', () => {
+    expect(solve(st).mechanismReason.length).toBeGreaterThan(3);
+  });
+});

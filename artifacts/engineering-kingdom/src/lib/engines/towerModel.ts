@@ -25,6 +25,8 @@ export interface TowerNode {
   /** Applied external force at this node (N). Accumulated from all active load actors. */
   fx: number;
   fy: number;
+  /** True when placed as a marshmallow joint marker (cosmetic snap target, not structural). */
+  isJoint?: boolean;
 }
 
 /** The type of candy structural member. */
@@ -269,6 +271,26 @@ export const DEFAULT_MATERIALS: MaterialDefinition[] = [
     density: 500,
   },
   {
+    id: 'wafer-stick',
+    name: 'Wafer Stick',
+    colour: '#F5DEB3',
+    modulus: 300_000_000,
+    tensileStrength: 5_000_000,
+    compressiveStrength: 8_000_000,
+    costPerMetrePerLayer: 6,
+    density: 800,
+  },
+  {
+    id: 'licorice',
+    name: 'Licorice',
+    colour: '#2D1B4E',
+    modulus: 200_000_000,
+    tensileStrength: 15_000_000,
+    compressiveStrength: 5_000_000,
+    costPerMetrePerLayer: 5,
+    density: 1100,
+  },
+  {
     id: 'gummy-bear',
     name: 'Gummy Bear',
     colour: '#FF9F1C',
@@ -302,3 +324,7 @@ export function createDefaultTowerState(): TowerState {
     },
   };
 }
+
+// TowerBuildState is the full serialisable state used during construction.
+// Undo/redo stacks and selectedMemberId are managed by the useTowerState hook.
+export type TowerBuildState = TowerState;
