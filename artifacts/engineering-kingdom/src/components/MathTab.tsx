@@ -34,10 +34,13 @@ interface MathTabProps {
 }
 
 // ─── Tiny helpers ──────────────────────────────────────────────────────────────
+// kN and MPa live in src/lib/format.ts — importing (not re-exporting) here keeps
+// this file Fast-Refresh-compatible (Vite requires component files to export only
+// React components/hooks, not plain utility values).
+import { kN, MPa } from '@/lib/format';
+
 const f2 = (n: number) => n.toFixed(2);
 const f1 = (n: number) => n.toFixed(1);
-export const kN = (n: number) => `${(Math.abs(n) / 1000).toFixed(2)} kN`;
-export const MPa = (n: number) => `${(Math.abs(n) / 1e6).toFixed(2)} MPa`;
 const cm2 = (a: number) => `${(a * 10000).toFixed(0)} cm²`;
 
 function momentOfArea(area: number): number {
