@@ -1,7 +1,24 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useTowerState } from '../useTowerState';
-import { createDefaultTowerState, TowerState } from '../../engines/towerModel';
+import { createDefaultTowerState, TowerState, DEFAULT_MATERIALS } from '../../engines/towerModel';
+
+// ─── localStorage test helpers ───────────────────────────────────────────────
+const TEST_KEY = '__vitest_tower_state__';
+
+function clearKey() {
+  localStorage.removeItem(TEST_KEY);
+}
+
+/** Write a raw value to the storage key (bypassing the hook) to simulate reload. */
+function seedStorage(value: unknown) {
+  localStorage.setItem(TEST_KEY, JSON.stringify(value));
+}
+
+/** Re-mount the hook with the same storageKey — simulates a page reload. */
+function mountWithKey(initial?: TowerState) {
+  return renderHook(() => useTowerState(initial, TEST_KEY));
+}
 
 function stateWithLabel(label: string): TowerState {
   const s = createDefaultTowerState();
@@ -129,6 +146,90 @@ describe('useTowerState — save / restore', () => {
     act(() => { snap = result.current.save(); });
     snap!.state.activeDollId = 'mutated';
     expect(result.current.state.activeDollId).toBe('original');
+  });
+});
+
+// ─── localStorage persistence tests ──────────────────────────────────────────
+
+describe('useTowerState — localStorage persistence', () => {
+  beforeEach(clearKey);
+  afterEach(clearKey);
+
+  it('starts with default state when storage is empty', () => {
+    const { result } = mountWithKey();
+    expect(result.current.state.nodes).toHaveLength(0);
+    expect(Array.isArray(result.current.state.materials)).toBe(true);
+    expect(result.current.state.materials.length).toBeGreaterThan(0);
+  });
+
+  it('persists state to localStorage on every dispatch', () => {
+    const { result } = mountWithKey();
+    act(() => { result.current.dispatch(stateWithLabel('persist-me')); });
+    const stored = JSON.parse(localStorage.getItem(TEST_KEY)!);
+    expect(stored.activeDollId).toBe('persist-me');
+  });
+
+  it('restores state from localStorage on remount (simulated reload)', () => {
+    // First mount: write a known value
+    const { result: first } = mountWithKey();
+    act(() => { first.current.dispatch(stateWithLabel('reload-me')); });
+
+    // Second mount with same key: should load 'reload-me' from storage
+    const { result: second } = mountWithKey();
+    expect(second.current.state.activeDollId).toBe('reload-me');
+  });
+
+  it('undo history starts fresh after remount even though present state is restored', () => {
+    const { result: first } = mountWithKey();
+    act(() => { first.current.dispatch(stateWithLabel('a')); });
+    act(() => { first.current.dispatch(stateWithLabel('b')); });
+    expect(first.current.canUndo).toBe(true);
+
+    // Remount — undo stack is not persisted, only present is
+    const { result: second } = mountWithKey();
+    expect(second.current.state.activeDollId).toBe('b');
+    expect(second.current.canUndo).toBe(false);   // history starts empty
+    expect(second.current.historyLength).toBe(0);
+  });
+
+  it('survives a corrupted localStorage value by falling back to default', () => {
+    localStorage.setItem(TEST_KEY, '{ not valid json ]]]');
+    const { result } = mountWithKey();
+    expect(result.current.state.nodes).toHaveLength(0);
+    expect(Array.isArray(result.current.state.materials)).toBe(true);
+  });
+
+  it('sanitizes materials:{} (object) from an old save format without crashing', () => {
+    // Simulate a state saved by an older version where materials was an object
+    seedStorage({
+      version: 1, nodes: [], members: [], supports: [],
+      materials: {},          // ← the old broken format
+      loads: [], activeDollId: 'test-doll',
+      simulation: { isPlaying: false, isSlowMotion: false, time: 0, actors: [], lastResult: null, hasFailed: false, displayMagnification: 50 },
+    });
+    const { result } = mountWithKey();
+    // Must not throw; materials must be the DEFAULT_MATERIALS fallback
+    expect(Array.isArray(result.current.state.materials)).toBe(true);
+    expect(result.current.state.materials.length).toBeGreaterThan(0);
+    expect(result.current.state.materials).toEqual(DEFAULT_MATERIALS);
+    // Other fields are preserved
+    expect(result.current.state.activeDollId).toBe('test-doll');
+  });
+
+  it('sanitizes missing array fields from a partial save without crashing', () => {
+    seedStorage({ version: 1, activeDollId: 'partial' }); // missing nodes/members/supports/loads
+    const { result } = mountWithKey();
+    expect(result.current.state.nodes).toEqual([]);
+    expect(result.current.state.members).toEqual([]);
+    expect(result.current.state.supports).toEqual([]);
+    expect(result.current.state.loads).toEqual([]);
+    expect(Array.isArray(result.current.state.materials)).toBe(true);
+  });
+
+  it('does not persist to storage when storageKey is undefined', () => {
+    const { result } = renderHook(() => useTowerState());
+    act(() => { result.current.dispatch(stateWithLabel('no-key')); });
+    expect(localStorage.getItem(TEST_KEY)).toBeNull();
   });
 });
 
