@@ -1,0 +1,663 @@
+ENGINEERING KINGDOM
+CANDY TOWER FINAL GAMEPLAY AND ACCEPTANCE SPRINT
+
+Repository:
+
+engineeringmath
+
+Active branch:
+
+replit/candy-tower-vertical-slice
+
+Do not modify main.
+Do not modify Spring Shot, Beam Bridge, Suspension Bridge, or any other project.
+Do not work on Engineering-Manager-Platform in this sprint.
+Do not rebuild features that are already working.
+
+CURRENT WORK TO PRESERVE
+
+The current Candy Tower already includes substantial completed work:
+
+- constructable Parts Yard
+- draggable and editable structural members
+- snap grid and snap nodes
+- endpoint-controlled brace geometry
+- structural solver
+- mechanism detection
+- live safety factor and cost
+- all six tabs
+- current-design Worked Examples
+- derivative, integral, and partial-derivative sections
+- optimizer with undoable Apply
+- persistence and corrupted-save sanitization
+- saved active doll with contextual poses
+- magnification
+- solver-based deformation display
+- stress overlays, crack overlays, force pulse, and related visual work
+- existing unit and browser tests
+
+Preserve all of this.
+
+The goal of this sprint is to inspect the actual live browser experience, identify the remaining gaps, and make Candy Tower feel like a complete animated children’s engineering game.
+
+==================================================
+PHASE 1: REAL BROWSER GAP AUDIT
+==================================================
+
+Before changing code:
+
+1. Pull the latest branch.
+2. Run the current unit tests.
+3. Run the current browser tests.
+4. Run TypeScript checking.
+5. Run the production build.
+6. Open Candy Tower in a real Chromium browser.
+7. Play with every tab and every major feature.
+
+Create a requirement table using:
+
+- PASS
+- PARTIAL
+- FAIL
+- NOT TESTED
+
+Audit:
+
+CONSTRUCTION
+
+- build from an empty workspace
+- drag pieces from the Parts Yard
+- snap nodes
+- move endpoints
+- brace angle from endpoints
+- valid 45–80 degree challenge braces
+- invalid brace rejection
+- delete
+- dotted ghost
+- restore
+- duplicate
+- material changes
+- layer changes
+- undo
+- redo
+- persistence
+- zoom
+- pan
+
+LOAD ACTORS
+
+- monkey push
+- wolf wind
+- elephants
+- banana cargo
+- left wind
+- right wind
+- roof gust
+- lightning
+- earthquake
+
+VISUAL ENGINEERING
+
+- visible solver deformation
+- Stress Vision
+- load path
+- support reactions
+- first failed member
+- progressive cracking
+- buckling
+- collapse
+- replay
+
+MATHEMATICS
+
+- Pythagorean visualization
+- force components
+- vector animation
+- equilibrium
+- moments
+- stress
+- buckling
+- current-design worked examples
+- derivative
+- integral
+- partial derivatives
+
+DOLL
+
+- useful scale
+- saved outfit
+- contextual poses
+- load-event reactions
+
+TABS
+
+- Build
+- Test
+- Math
+- Worked Example
+- Calculus
+- Optimize
+
+Do not start implementation until the audit identifies the actual remaining gaps.
+
+==================================================
+PHASE 2: FINISH ANIMATED NUMERIC LOAD ACTORS
+==================================================
+
+Complete or repair each actor that does not yet fully pass.
+
+Every actor must create a real numeric load consumed by the current solver. No actor may be merely decorative.
+
+GIANT MONKEY
+
+Required animation:
+
+1. walks into the scene
+2. looks at the selected story
+3. scratches its head
+4. plants its feet
+5. leans against the tower
+6. begins pushing
+7. pushes harder as the load increases
+8. displays a live horizontal force arrow
+9. displays the numeric force
+10. reacts differently when the tower survives or fails
+
+Allow:
+
+- target story
+- left or right direction
+- force magnitude
+- duration
+- ramp rate
+
+WOLF
+
+Required animation:
+
+1. walks into position
+2. inhales
+3. cheeks puff
+4. gust begins
+5. leaves and candy wrappers move
+6. wind arrows appear on every affected story
+7. tower sways
+8. resultant wind arrow appears
+9. wolf reacts to the result
+
+Wolf wind must be distributed over tower stories and sent to the solver.
+
+ELEPHANTS
+
+Required animation:
+
+- walk onto the selected floor or roof one at a time
+- take visible steps
+- cause small visible deflection changes with each step
+- apply real vertical point loads
+- display cumulative elephant weight
+- gently slide onto a candy cushion during a harmless failure
+
+BANANA CARGO
+
+Required animation:
+
+- stack bundles one at a time
+- wobble before settling
+- display bundle count
+- display total weight
+- apply the load to the selected floor or roof
+- tumble harmlessly during collapse
+
+MULTIPLE WINDS
+
+Support simultaneous:
+
+- left wind
+- right wind
+- roof gust
+- steady load
+- changing gust
+
+Display each force separately and the resultant force.
+
+LIGHTNING
+
+Required animation:
+
+- clouds gather
+- lightning flash
+- visible strike path
+- specific struck member identified
+- member flashes
+- optional educational damage factor reduces that member’s strength
+- strength reduction shown numerically
+- doll shelters and reacts
+
+EARTHQUAKE
+
+Support:
+
+- moment magnitude through Mw 9.0
+- distance from epicenter
+- ground type
+- duration
+- shaking direction
+
+Animate:
+
+- shaking ground
+- moving foundations
+- floor motion
+- tower deformation
+- force arrows
+- changing member utilization
+- doll balancing
+
+Show a visible notice that this is a simplified educational model and not a building-code seismic analysis.
+
+==================================================
+PHASE 3: ENGINEERING X-RAY, LOAD PATH, AND FAILURE
+==================================================
+
+Add or finish a prominent view toggle:
+
+Normal View
+
+Engineering X-Ray
+
+Engineering X-Ray must show:
+
+- stress/utilization colors
+- load path
+- axial-force arrows
+- tension or compression
+- support reactions
+- external force vectors
+- selected member labels
+- equations related to the selected member
+
+STRESS COLORS
+
+Use continuous or clearly staged utilization colors:
+
+- green: below 50%
+- yellow: 50–75%
+- orange: 75–95%
+- red: 95–100%
+- dark red/cracked: failed
+
+Selected member details must show:
+
+- axial force
+- tension or compression
+- stress
+- allowable strength
+- Euler buckling limit when applicable
+- utilization
+- safety factor
+
+LOAD PATH
+
+Derive the glowing load path from actual solver member forces and support reactions.
+
+Do not use a hard-coded sequence.
+
+Removing or moving a structural member must change the glowing path.
+
+Example:
+
+elephant
+→ floor
+→ roof beam
+→ diagonal
+→ column
+→ support
+→ foundation reaction
+
+PROGRESSIVE FAILURE
+
+Failure must not happen as an instantaneous state change.
+
+Animate:
+
+1. load begins at zero
+2. load increases
+3. tower deforms gradually
+4. members change from green to yellow to orange to red
+5. hairline crack appears
+6. crack grows
+7. member buckles, crushes, stretches, snaps, or detaches according to failure type
+8. solver redistributes force where feasible
+9. additional members may fail
+10. structure reaches damaged equilibrium or collapses
+
+Candy-specific behavior:
+
+- marshmallow joints squish
+- licorice stretches
+- wafer beams crumble
+- candy canes crack
+- gummy members wobble
+- chocolate beams chip
+
+Display:
+
+- first failed member
+- failure mode
+- load at first failure
+- maximum safe load
+- repair recommendation
+
+==================================================
+PHASE 4: ENGINEERING REPLAY
+==================================================
+
+Add a replay system for completed tests.
+
+Controls:
+
+- Play
+- Pause
+- Restart
+- Step Forward
+- Step Backward
+- timeline scrubber
+- slow motion
+- normal speed
+- faster speed
+
+Record or reconstruct:
+
+- load magnitude over time
+- node displacement
+- member forces
+- utilization
+- safety factor
+- first failure
+- subsequent failure events
+
+During replay, allow the child to click a member.
+
+Show the values at that moment:
+
+- force
+- stress
+- utilization
+- safety factor
+- applicable equation
+- numerical substitution
+- explanation of why it is safe, near failure, or failed
+
+==================================================
+PHASE 5: VISUAL MATHEMATICS
+==================================================
+
+All mathematics must use the current constructed tower and current solver snapshot.
+
+PYTHAGOREAN ANIMATION
+
+For the selected diagonal:
+
+- show dx
+- show dy
+- show diagonal L
+- draw the right triangle
+- draw a square on all three sides
+- show unit blocks when dimensions allow
+- animate the two smaller square areas combining into the diagonal square
+
+For a 3-4-5 example, visibly show:
+
+9 + 16 = 25
+
+Display:
+
+L² = dx² + dy²
+
+with live substitution.
+
+VECTOR ANIMATION
+
+For selected brace force Fd:
+
+Display:
+
+Fx = Fd × dx/L
+
+Fy = Fd × dy/L
+
+Animate:
+
+- purple diagonal Fd arrow
+- splitting into blue Fx
+- splitting into green Fy
+- components moving into the equilibrium diagram
+
+EQUILIBRIUM
+
+Display:
+
+ΣFx = 0
+
+ΣFy = 0
+
+Show:
+
+- monkey or wind force
+- elephant and banana weight
+- member components
+- support reactions
+- remaining residual if unstable
+
+MOMENTS
+
+Display and animate:
+
+Overturning moment = Σ(Fi × hi)
+
+Resisting moment
+
+Draw all relevant lever arms.
+
+Clicking any equation must highlight the exact:
+
+- member
+- nodes
+- dimensions
+- load
+- arrows
+- support reactions
+
+==================================================
+PHASE 6: FINAL DOLL AND STORY POLISH
+==================================================
+
+Use the currently selected saved Doll Studio character.
+
+Verify saved:
+
+- name
+- hairstyle
+- hat
+- shirt
+- pants
+- skirt
+- dress
+- shoes
+- glasses
+- mustache
+- beard
+- tool
+- backpack
+- pet
+
+Required poses:
+
+- carrying beam
+- placing member
+- inspecting
+- calculating
+- warning
+- surprised
+- celebrating
+- laughing after a harmless collapse
+- sheltering during lightning
+- balancing during earthquake
+
+Add short contextual doll messages without interrupting play.
+
+Examples:
+
+- “This brace is carrying a lot of force!”
+- “The monkey is pushing harder!”
+- “That diagonal made the tower steadier.”
+- “Can we use less candy and still keep it safe?”
+
+Cosmetics must never alter physics.
+
+==================================================
+PHASE 7: FINAL SIX-TAB VERIFICATION
+==================================================
+
+Verify that all tabs remain functional and use the same current design and solver state.
+
+BUILD
+
+- actual construction
+- live geometry
+- live cost
+- doll
+- undo/redo
+- save/reload
+
+TEST
+
+- animated load actors
+- timeline
+- Stress Vision
+- Load Path
+- Failure Point
+- replay
+
+MATH
+
+- live current-design formulas
+- visual geometry
+- vectors
+- equilibrium
+- moments
+- click-to-highlight
+
+WORKED EXAMPLE
+
+- all existing topics
+- current design values
+- units
+- substitutions
+- arithmetic
+- answer
+- engineering explanation
+
+CALCULUS
+
+- live derivative
+- wind integral strips
+- live partial derivatives
+- original, predicted, actual, difference
+
+OPTIMIZE
+
+- current and computer designs
+- changed members
+- cost comparison
+- safety comparison
+- Apply
+- Reject
+- Copy as New Design
+- Try to Beat It
+- Cancel
+- Apply remains undoable
+
+No tab may contain:
+
+- coming soon
+- dead controls
+- placeholder prose
+- fixed numbers unrelated to the current tower
+
+==================================================
+PHASE 8: FINAL ACCEPTANCE DEMONSTRATION
+==================================================
+
+Demonstrate this exact browser sequence:
+
+1. Reset to an empty workspace.
+2. Build a two-story tower from loose parts.
+3. Move a brace endpoint.
+4. Show dx, dy, L, angle, cost, Fx ratio, and Fy ratio changing.
+5. Demonstrate valid and invalid brace angles.
+6. Delete and restore a brace.
+7. Undo and redo.
+8. Reload and prove persistence.
+9. Remove a critical brace and detect a mechanism.
+10. Restore it.
+11. Animate monkey push.
+12. Animate wolf wind.
+13. Add elephants.
+14. Stack bananas.
+15. Combine multiple winds.
+16. Run lightning.
+17. Run the Mw 9.0 educational earthquake.
+18. Show Engineering X-Ray.
+19. Show Stress Vision.
+20. Show the solver-derived load path.
+21. Show progressive deformation.
+22. Show first-member failure.
+23. Show maximum safe load.
+24. Show a repair suggestion.
+25. Show the doll reacting.
+26. Replay the failure in slow motion.
+27. Click the failed member during replay and show its live equation.
+28. Demonstrate every tab.
+29. Generate a current-design worked example.
+30. Demonstrate derivative, integral, and partial derivative.
+31. Run optimization.
+32. Apply and undo the computer design.
+33. Try to beat the computer design.
+
+FINAL VERIFICATION
+
+Run and report:
+
+- unit tests
+- browser tests
+- TypeScript
+- production build
+- console errors
+- performance result
+- reduced-motion behavior
+- mute behavior
+- mouse interaction
+- touch interaction
+- keyboard alternative
+
+Provide:
+
+- exact commands and results
+- complete changed-file list
+- screenshots
+- browser recording or GIF
+- known remaining limitations
+
+Create final commit or checkpoint:
+
+candy-tower-final-gameplay-passed
+
+Push to:
+
+replit/candy-tower-vertical-slice
+
+Do not merge to main.
+Do not begin another project.
+Stop and wait for owner review.
