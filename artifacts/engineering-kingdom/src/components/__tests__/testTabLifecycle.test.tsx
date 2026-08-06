@@ -459,6 +459,64 @@ describe('per-actor controls wired to solver', () => {
     expect(at8).toBe(4);
   });
 
+  // ── durationFrac temporal envelope ───────────────────────────────────────
+  // Ramp is normalized within the window: items complete arrival by ramp=durationFrac.
+
+  it('banana durationFrac=0.4: all 4 bundles arrived by ramp=0.4 (full count within window)', () => {
+    const raw: LoadActorState = { kind: 'banana', active: true, magnitude: 4,
+      targetStory: 0, params: { durationFrac: 0.4, rampRate: 1 } };
+    // At ramp=0.4 (end of window), normalizedRamp=1 → actorRamp=1 → magnitude=4 → round=4
+    const atEnd = buildScaledActors([raw], 0.4, 0, 8)[0];
+    expect(Math.round(atEnd.magnitude)).toBe(4); // all 4 arrived
+    // After window: magnitude drops to zero
+    const after = buildScaledActors([raw], 0.5, 0, 8)[0];
+    expect(Math.round(after.magnitude)).toBe(0);
+  });
+
+  it('elephant durationFrac=0.5: all 3 elephants arrived before ramp=0.5', () => {
+    const raw: LoadActorState = { kind: 'elephant', active: true, magnitude: 3,
+      targetStory: 0, params: { durationFrac: 0.5, rampRate: 1 } };
+    // At ramp=0.5: normalizedRamp=1 → actorRamp=1 → magnitude=3 → round=3
+    const atEnd = buildScaledActors([raw], 0.5, 0, 8)[0];
+    expect(Math.round(atEnd.magnitude)).toBe(3); // all 3 arrived
+  });
+
+  // ── Lightning damage persistence ──────────────────────────────────────────
+  // After durationFrac expires, params.persistDamage=1 keeps damage alive.
+
+  it('lightning damage=0.5: persistDamage=1 after durationFrac expires', () => {
+    const raw: LoadActorState = { kind: 'lightning', active: true, magnitude: 80,
+      targetStory: 0, params: { damageFraction: 0.5, intensity: 1, durationFrac: 0.4, visualOnly: 0, randomTarget: 0 } };
+    const afterExpiry = buildScaledActors([raw], 0.5, 0, 8)[0];
+    expect(afterExpiry.magnitude).toBe(0); // no force
+    expect(afterExpiry.params?.persistDamage).toBe(1); // damage flag set
+  });
+
+  it('lightning persistDamage: applyLoadActors reduces member capacity post-duration', () => {
+    const tower = buildTestTower();
+    const raw: LoadActorState = { kind: 'lightning', active: true, magnitude: 80,
+      targetStory: 0, params: { damageFraction: 0.5, intensity: 1, durationFrac: 0.4, visualOnly: 0, randomTarget: 0 } };
+    const activeMembers = tower.members.filter(m => m.active && !m.isGhost);
+    expect(activeMembers.length).toBeGreaterThan(0);
+    // During strike: capacity is reduced
+    const during = buildScaledActors([raw], 0.3, 0, activeMembers.length)[0];
+    const stateDuring = applyLoadActors(tower, [during]);
+    const targetDuring = stateDuring.members.filter(m => m.active && !m.isGhost)[0];
+    // After expiry: magnitude=0 but persistDamage=1 → damage still applied
+    const after = buildScaledActors([raw], 0.5, 0, activeMembers.length)[0];
+    const stateAfter = applyLoadActors(tower, [after]);
+    const targetAfter = stateAfter.members.filter(m => m.active && !m.isGhost)[0];
+    // Damaged capacity should equal struck-during capacity (persistent damage)
+    expect(targetAfter.tensileCapacity).toBeCloseTo(targetDuring.tensileCapacity, 1);
+  });
+
+  it('lightning visualOnly: persistDamage stays 0 (no structural damage ever)', () => {
+    const raw: LoadActorState = { kind: 'lightning', active: true, magnitude: 80,
+      targetStory: 0, params: { damageFraction: 0.5, intensity: 1, durationFrac: 0.4, visualOnly: 1, randomTarget: 0 } };
+    const afterExpiry = buildScaledActors([raw], 0.5, 0, 8)[0];
+    expect(afterExpiry.params?.persistDamage).toBe(0); // no persistence for visual-only
+  });
+
   it('lightning randomTarget=1: display actor targetMemberIndex is within member list bounds', () => {
     const tower = buildTestTower();
     const raw: LoadActorState = { kind: 'lightning', active: true, magnitude: 80,

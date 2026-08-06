@@ -324,8 +324,10 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
  * Additional per-actor params respected by buildScaledActors (all optional):
  *   params.rampRate      — [0.5–3] speed multiplier: actor reaches full force at ramp=1/rampRate.
  *                          Default 1 (normal). Fast=2 means full force at 50% sim.
- *   params.durationFrac  — [0.1–1] fraction of sim after which actor force drops to zero.
- *                          Default 1 (active for entire simulation).
+ *   params.durationFrac  — [0.1–1] temporal envelope: ramp is normalized to [0,1] within
+ *                          this window, so all configured items/forces complete their arrival
+ *                          by ramp=durationFrac, then cut to zero after. Default 1.
+ *                          Exception: lightning damage persists beyond duration (see persistDamage).
  *   params.pulsed        — (wind-roof) 0=steady, 1=sinusoidal oscillation at gustFreq Hz.
  *   params.gustFreq      — (wind-roof pulsed / wolf gusting) oscillation Hz.
  *   params.gusting       — (wolf) 0=steady, 1=half-rectified gust at gustFreq Hz.
@@ -342,10 +344,15 @@ export function buildScaledActors(
     // ── Per-actor temporal controls ─────────────────────────────────────────
     // rampRate: how fast this actor's force builds — higher = faster.
     const rampRate = Math.max(0.1, (a.params?.rampRate as number | undefined) ?? 1);
-    // durationFrac: fraction of sim beyond which this actor is silent.
+    // durationFrac: temporal envelope — ramp is normalized to [0,1] within this window
+    // so all configured items/forces complete their arrival by ramp=durationFrac,
+    // then cut to zero after. This prevents a short duration from leaving counts
+    // half-arrived (e.g. durationFrac=0.5 with 6 elephants: all 6 arrive by mid-sim).
     const durationFrac = Math.max(0.01, Math.min(1, (a.params?.durationFrac as number | undefined) ?? 1));
-    // Per-actor effective ramp: builds at rampRate, then cuts to zero after durationFrac.
-    const actorRamp = ramp <= durationFrac ? Math.min(1, ramp * rampRate) : 0;
+    // Normalize ramp to [0,1] within the duration window:
+    const normalizedRamp = durationFrac < 1 ? Math.min(1, ramp / durationFrac) : ramp;
+    // Per-actor effective ramp: builds within window at rampRate, then cuts to zero.
+    const actorRamp = ramp <= durationFrac ? Math.min(1, normalizedRamp * rampRate) : 0;
     const baseMag = a.magnitude * actorRamp;
 
     // Pulsed roof gust — full sinusoidal oscillation between 0 and magnitude.
@@ -363,16 +370,24 @@ export function buildScaledActors(
     }
 
     // Lightning — random target cycling + intensity amplification.
+    // After durationFrac expires (actorRamp=0, baseMag=0), damage already applied to
+    // the structure persists: we flag params.persistDamage=1 so applyLoadActors can
+    // continue reducing the struck member's capacity even with zero force magnitude.
     if (a.kind === 'lightning') {
       const intensity = Math.max(1, Math.min(5, (a.params?.intensity as number | undefined) ?? 1));
       // intensity amplifies damageFraction (more intense storm → more structural damage per strike)
       const baseDamage = a.params?.damageFraction ?? 0.5;
       const effectiveDamage = Math.min(0.95, baseDamage * Math.sqrt(intensity));
-      const newParams = { ...a.params, damageFraction: effectiveDamage };
+      // Capture last-known target before it expires (for persistDamage after cutoff)
+      const persistDamage = ramp > durationFrac && !a.params?.visualOnly ? 1 : 0;
+      const newParams = { ...a.params, damageFraction: effectiveDamage, persistDamage };
 
       if (a.params?.randomTarget === 1 && activeMemberCount > 0) {
         const cycleHz = 0.5 * intensity;
-        const idx = Math.floor(simTime * cycleHz) % activeMemberCount;
+        // While active: cycle normally. After cutoff: freeze at last index (damage persists).
+        const idx = ramp <= durationFrac
+          ? Math.floor(simTime * cycleHz) % activeMemberCount
+          : Math.floor(((durationFrac / (1 / (cycleHz || 1))) * cycleHz)) % activeMemberCount;
         return { ...a, magnitude: baseMag, params: { ...newParams, targetMemberIndex: idx } };
       }
       return { ...a, magnitude: baseMag, params: newParams };
@@ -419,8 +434,12 @@ export function applyLoadActors(base: TowerState, actors: LoadActorState[]): Tow
   };
 
   // ── Step 3: lightning damage ──────────────────────────────────────────────
-  // Skip capacity mutation when visualOnly flag is set (educational display mode).
-  const lightning = actors.find(a => a.kind === 'lightning' && a.active && a.magnitude > 0);
+  // Applied when: magnitude > 0 (active strike) OR persistDamage=1 (duration elapsed but
+  // damage remains — the structure stays weakened after the storm passes).
+  // Skip when visualOnly flag is set (educational display-only mode).
+  const lightning = actors.find(
+    a => a.kind === 'lightning' && a.active && (a.magnitude > 0 || a.params?.persistDamage === 1)
+  );
   if (lightning && !lightning.params?.visualOnly) {
     const damageFraction = Math.max(0, Math.min(1, lightning.params?.damageFraction ?? 0.5));
     const targetIdx = Math.floor(lightning.params?.targetMemberIndex ?? 0);
