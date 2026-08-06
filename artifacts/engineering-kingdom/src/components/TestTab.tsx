@@ -1127,7 +1127,7 @@ function MonkeySprite({ actor, state, simTime, ramp, simPhase, isCollapsed, redu
             markerEnd="url(#arrow-force)" />
           <text x={(x + ePos.x) / 2} y={y - 20}
             fontSize="9" textAnchor="middle" fill="#c2410c" fontWeight="bold">
-            {(actor.magnitude * ramp / 1000).toFixed(1)} kN
+            {(actor.magnitude / 1000).toFixed(1)} kN
           </text>
         </g>
       )}
@@ -2396,8 +2396,8 @@ export default function TestTab({ towerState }: TestTabProps) {
                 simPhase={phase} reducedMotion={reducedMotion} soundEnabled={soundEnabled} />
             ))}
 
-            {/* Monkey sprite */}
-            {actors.filter(a => a.kind === 'monkey' && a.active).map(a => (
+            {/* Monkey sprite — uses pre-scaled actor from displayActors for force label consistency */}
+            {displayActors.filter(a => a.kind === 'monkey' && a.active).map(a => (
               <MonkeySprite key="monkey" actor={a} state={towerState} simTime={simTime}
                 ramp={ramp} simPhase={phase} isCollapsed={phase === 'failed'}
                 reducedMotion={reducedMotion} />

@@ -413,4 +413,44 @@ describe('per-actor controls wired to solver', () => {
     expect(at0).toBeCloseTo(0, 3);
     expect(at0_5).toBeCloseTo(2000, 3);
   });
+
+  // ── Monkey rampRate: displayed kN = computeActorLoads force ───────────────
+  // MonkeySprite now reads from displayActors (pre-scaled), so the kN label
+  // (actor.magnitude / 1000) must equal the solver's horizontal force at the same ramp.
+
+  it('monkey rampRate=2: displayed kN at ramp=0.5 matches computeActorLoads fx', () => {
+    const tower = buildTestTower();
+    const rawActor: LoadActorState = { kind: 'monkey', active: true, magnitude: 4000, targetStory: 0,
+      params: { rampRate: 2 } };
+    // At ramp=0.5 with rampRate=2: actorRamp = min(1, 0.5*2) = 1 → full magnitude
+    const scaled = buildScaledActors([rawActor], 0.5, 0, 10)[0];
+    expect(scaled.magnitude).toBeCloseTo(4000, 3); // full force
+    // Displayed kN = scaled.magnitude / 1000 = 4.0 kN
+    const displayedKN = scaled.magnitude / 1000;
+    // Solver force = sum |fx| from computeActorLoads
+    const solverFx = Math.abs(computeActorLoads(tower, scaled).reduce((s, lv) => s + lv.fx, 0)) / 1000;
+    expect(displayedKN).toBeCloseTo(solverFx, 1);
+  });
+
+  it('monkey rampRate=0.5: displayed kN at ramp=0.5 matches computeActorLoads fx', () => {
+    const tower = buildTestTower();
+    const rawActor: LoadActorState = { kind: 'monkey', active: true, magnitude: 4000, targetStory: 0,
+      params: { rampRate: 0.5 } };
+    // At ramp=0.5 with rampRate=0.5: actorRamp = 0.5*0.5 = 0.25 → magnitude = 1000
+    const scaled = buildScaledActors([rawActor], 0.5, 0, 10)[0];
+    expect(scaled.magnitude).toBeCloseTo(1000, 3); // 25% of full
+    const displayedKN = scaled.magnitude / 1000;
+    const solverFx = Math.abs(computeActorLoads(tower, scaled).reduce((s, lv) => s + lv.fx, 0)) / 1000;
+    expect(displayedKN).toBeCloseTo(solverFx, 1);
+  });
+
+  it('monkey rampRate=1 (default): displayed kN matches solver at ramp=0.7', () => {
+    const tower = buildTestTower();
+    const rawActor: LoadActorState = { kind: 'monkey', active: true, magnitude: 3000, targetStory: 0, params: {} };
+    const scaled = buildScaledActors([rawActor], 0.7, 0, 10)[0];
+    expect(scaled.magnitude).toBeCloseTo(2100, 3); // 70% of full
+    const displayedKN = scaled.magnitude / 1000;
+    const solverFx = Math.abs(computeActorLoads(tower, scaled).reduce((s, lv) => s + lv.fx, 0)) / 1000;
+    expect(displayedKN).toBeCloseTo(solverFx, 1);
+  });
 });
