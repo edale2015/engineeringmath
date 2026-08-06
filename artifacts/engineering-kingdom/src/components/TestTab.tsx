@@ -534,30 +534,39 @@ function BananaStack({ actor, state, isCollapsed, reducedMotion }: {
 
   const center = floorNodes.reduce((a, b) => Math.abs(a.pos.x) <= Math.abs(b.pos.x) ? a : b);
   const p = modelToSVG(center.pos);
-  // visible mirrors the solver: round the pre-scaled magnitude (no separate * ramp)
-  const visible = Math.round(actor.magnitude);
-  // kN label: weight per bundle from params or default 1500 N
+  // Each bundle i is placed when actor.magnitude >= i + 0.5.
+  // This gives staged one-at-a-time arrival while visible total = Math.round(magnitude)
+  // — the same value the solver uses for Math.round(bananaCount).
+  const maxBundles = 12;
   const bundleWeightN = (actor.params?.bundleWeightN ?? 1_500);
-  const totalLoadKN = (visible * bundleWeightN) / 1_000;
   const cols = 4;
   const cellW = 16, cellH = 18;
+  // Determine which bundles are currently placed (magnitude has crossed their threshold)
+  const placed = Array.from({ length: maxBundles }, (_, i) => actor.magnitude >= i + 0.5);
+  const visible = placed.filter(Boolean).length; // = Math.round(magnitude) ✓
+  const totalLoadKN = (visible * bundleWeightN) / 1_000;
   return (
     <g>
-      {Array.from({ length: Math.min(visible, 12) }).map((_, i) => {
+      {placed.map((isPlaced, i) => {
+        if (!isPlaced) return null;
         const col = i % cols;
         const row = Math.floor(i / cols);
         const bx = p.x + (col - (cols - 1) / 2) * cellW;
         const by = p.y - 18 - row * cellH;
-        // On collapse: scatter each bunch via CSS vars so animation starts from zero
+        // Newest bundle (just crossed its i+0.5 threshold) gets staged arrival animation
+        const isNewest = (i === visible - 1) &&
+          actor.magnitude >= i + 0.5 && actor.magnitude < i + 1.5;
+        // On collapse: scatter each bunch via CSS vars
         const scatterX = (((i * 37 + 13) % 80) - 40);
         const scatterY = -(((i * 23 + 7)  % 60));
         const scatterR = ((i * 53) % 360);
-        const tClass = isCollapsed && !reducedMotion ? 'banana-tumble' : undefined;
-        const delay   = `${i * 0.06}s`;
-        // CSS vars drive the keyframe destination; do NOT apply inline transform (that would teleport)
+        const tClass = isCollapsed && !reducedMotion
+          ? 'banana-tumble'
+          : (isNewest && !reducedMotion) ? 'banana-arrive' : undefined;
+        // CSS vars drive the tumble keyframe destination
         const animStyle: React.CSSProperties = isCollapsed && !reducedMotion
           ? { '--bx': `${scatterX}px`, '--by': `${scatterY}px`, '--br': `${scatterR}deg`,
-              animationDelay: delay } as React.CSSProperties
+              animationDelay: `${i * 0.06}s` } as React.CSSProperties
           : {};
         return (
           <g key={i} className={tClass} style={animStyle}>
@@ -680,14 +689,20 @@ function ElephantEntry({ actor, state, ramp, simTime, simPhase, reducedMotion }:
         </g>
       )}
 
-      {/* Elephants — slide off harmlessly when tower survives */}
-      {Array.from({ length: visible }).map((_, i) => {
+      {/* Elephants — each arrives one at a time (staged entrance), slides off when safe */}
+      {/* Elephant i is placed when magnitude >= i + 0.5, matching the solver's round() guard */}
+      {Array.from({ length: Math.min(Math.ceil(actor.magnitude + 0.5), 8) }, (_, i) => {
+        if (actor.magnitude < i + 0.5) return null; // not arrived yet
         const ex = center.x + (i - (visible - 1) / 2) * 28;
         const ey = center.y - 12;
         const elWalkT = walkT + i * (Math.PI / 3);
+        // Newest elephant (just crossed threshold) gets arrival animation
+        const isNewest = (i === visible - 1) &&
+          actor.magnitude >= i + 0.5 && actor.magnitude < i + 1.5;
         const slideCls = (isSafe && !reducedMotion) ? 'elephant-cushion-slide' : undefined;
+        const arriveCls = (!isSafe && isNewest && !reducedMotion) ? 'elephant-arrive' : undefined;
         return (
-          <g key={`el-${i}-${visible}`} className={slideCls}>
+          <g key={`el-${i}-${visible}`} className={slideCls ?? arriveCls}>
             <g transform={`translate(${ex},${ey})`}>
               <SvgElephant walkT={elWalkT} isNew={i === visible - 1} reducedMotion={reducedMotion} />
             </g>
@@ -1172,12 +1187,16 @@ function ActorControlPanel({
         </span>
         {(actor.kind === 'elephant' || actor.kind === 'banana') ? (
           <div className="flex items-center gap-1">
-            <button className="w-5 h-5 rounded bg-gray-200 text-gray-700 font-bold leading-none flex items-center justify-center hover:bg-gray-300"
+            <button
+              aria-label={`Decrease ${actor.kind === 'elephant' ? 'elephant count' : 'bundle count'}`}
+              className="w-5 h-5 rounded bg-gray-200 text-gray-700 font-bold leading-none flex items-center justify-center hover:bg-gray-300"
               onClick={() => onUpdate(actor.kind, { magnitude: Math.max(meta.min, actor.magnitude - meta.step) })}>
               -
             </button>
             <span className="w-6 text-center font-bold">{Math.round(actor.magnitude)}</span>
-            <button className="w-5 h-5 rounded bg-gray-200 text-gray-700 font-bold leading-none flex items-center justify-center hover:bg-gray-300"
+            <button
+              aria-label={`Increase ${actor.kind === 'elephant' ? 'elephant count' : 'bundle count'}`}
+              className="w-5 h-5 rounded bg-gray-200 text-gray-700 font-bold leading-none flex items-center justify-center hover:bg-gray-300"
               onClick={() => onUpdate(actor.kind, { magnitude: Math.min(meta.max, actor.magnitude + meta.step) })}>
               +
             </button>
@@ -1185,6 +1204,7 @@ function ActorControlPanel({
         ) : (
           <div className="flex items-center gap-1 flex-1">
             <input type="range" min={meta.min} max={meta.max} step={meta.step}
+              aria-label={`${actor.kind} ${actor.kind === 'wolf' ? 'wind speed' : actor.kind === 'lightning' ? 'damage fraction' : actor.kind === 'earthquake' ? 'magnitude' : 'force'} value`}
               value={actor.magnitude}
               onChange={e => onUpdate(actor.kind, { magnitude: Number(e.target.value) })}
               className="flex-1 accent-primary h-1.5" />
@@ -1237,6 +1257,7 @@ function ActorControlPanel({
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Duration</span>
             <input type="range" min={0.1} max={1} step={0.1}
+              aria-label="Monkey push duration as fraction of simulation"
               value={actor.params?.durationFrac ?? 1}
               onChange={e => setParam('durationFrac', Number(e.target.value))}
               className="flex-1 accent-primary h-1.5" />
@@ -1279,6 +1300,7 @@ function ActorControlPanel({
             <div className="flex items-center gap-1">
               <span className="text-gray-400 w-14 shrink-0">Gust Hz</span>
               <input type="range" min={0.25} max={3} step={0.25}
+                aria-label="Wolf gust frequency in Hz"
                 value={actor.params?.gustFreq ?? 1.0}
                 onChange={e => setParam('gustFreq', Number(e.target.value))}
                 className="flex-1 accent-primary h-1.5" />
@@ -1291,6 +1313,7 @@ function ActorControlPanel({
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Duration</span>
             <input type="range" min={0.1} max={1} step={0.1}
+              aria-label="Wolf blow duration as fraction of simulation"
               value={actor.params?.durationFrac ?? 1}
               onChange={e => setParam('durationFrac', Number(e.target.value))}
               className="flex-1 accent-primary h-1.5" />
@@ -1322,6 +1345,7 @@ function ActorControlPanel({
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Custom kN</span>
             <input type="range" min={5} max={300} step={5}
+              aria-label="Custom elephant weight in kilonewtons"
               value={actor.params?.customWeightKN ?? [25, 50, 100][Math.round(actor.params?.massPreset ?? 1)]}
               onChange={e => setParam('customWeightKN', Number(e.target.value))}
               className="flex-1 accent-primary h-1.5" />
@@ -1370,6 +1394,7 @@ function ActorControlPanel({
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">kg/bundle</span>
             <input type="range" min={50} max={500} step={50}
+              aria-label="Banana bundle weight in kilograms"
               value={(actor.params?.bundleWeightN ?? 1_500) / 10}
               onChange={e => setParam('bundleWeightN', Number(e.target.value) * 10)}
               className="flex-1 accent-primary h-1.5" />
@@ -1386,6 +1411,7 @@ function ActorControlPanel({
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Distance</span>
             <input type="range" min={5} max={500} step={5}
+              aria-label="Earthquake epicentre distance in kilometres"
               value={actor.params?.distanceKm ?? 20}
               onChange={e => setParam('distanceKm', Number(e.target.value))}
               className="flex-1 accent-primary h-1.5" />
@@ -1419,6 +1445,7 @@ function ActorControlPanel({
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Duration</span>
             <input type="range" min={0.1} max={1} step={0.1}
+              aria-label="Earthquake duration as fraction of simulation"
               value={actor.params?.durationFrac ?? 1}
               onChange={e => setParam('durationFrac', Number(e.target.value))}
               className="flex-1 accent-primary h-1.5" />
@@ -1461,6 +1488,7 @@ function ActorControlPanel({
             <div className="flex items-center gap-1">
               <span className="text-gray-400 w-14 shrink-0">Pulse Hz</span>
               <input type="range" min={0.25} max={3} step={0.25}
+                aria-label="Roof gust pulse frequency in Hz"
                 value={actor.params?.gustFreq ?? 1.5}
                 onChange={e => setParam('gustFreq', Number(e.target.value))}
                 className="flex-1 accent-primary h-1.5" />
@@ -1473,6 +1501,7 @@ function ActorControlPanel({
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Duration</span>
             <input type="range" min={0.1} max={1} step={0.1}
+              aria-label="Roof gust duration as fraction of simulation"
               value={actor.params?.durationFrac ?? 1}
               onChange={e => setParam('durationFrac', Number(e.target.value))}
               className="flex-1 accent-primary h-1.5" />
@@ -1517,6 +1546,7 @@ function ActorControlPanel({
             <div className="flex items-center gap-1">
               <span className="text-gray-400 w-14 shrink-0">Member</span>
               <input type="range" min={0} max={Math.max(0, memberCount - 1)} step={1}
+                aria-label="Lightning target member index"
                 value={actor.params?.targetMemberIndex ?? 0}
                 onChange={e => setParam('targetMemberIndex', Number(e.target.value))}
                 className="flex-1 accent-primary h-1.5" />
@@ -1531,6 +1561,7 @@ function ActorControlPanel({
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Damage</span>
             <input type="range" min={0.05} max={0.95} step={0.05}
+              aria-label="Lightning damage fraction per strike"
               value={actor.params?.damageFraction ?? 0.5}
               onChange={e => setParam('damageFraction', Number(e.target.value))}
               className="flex-1 accent-primary h-1.5"
@@ -1544,6 +1575,7 @@ function ActorControlPanel({
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Intensity</span>
             <input type="range" min={1} max={5} step={1}
+              aria-label="Lightning storm intensity level 1 to 5"
               value={actor.params?.intensity ?? 1}
               onChange={e => setParam('intensity', Number(e.target.value))}
               className="flex-1 accent-primary h-1.5"
@@ -1740,6 +1772,8 @@ export default function TestTab({ towerState }: TestTabProps) {
   const activeMembers = towerState.members.filter(m => m.active && !m.isGhost);
   const hasStructure  = activeMembers.length >= 2;
   const storyLevels   = useMemo(() => getStoryLevels(towerState), [towerState]);
+  // earthquakeActor from RAW actors drives EarthquakeShake component (needs raw params).
+  // earthquakeScaledActive uses displayActors to gate visuals that should stop after durationFrac.
   const earthquakeActor = actors.find(a => a.kind === 'earthquake' && a.active);
 
   const reducedMotion = getState().preferences.reducedMotion ||
@@ -2403,8 +2437,8 @@ export default function TestTab({ towerState }: TestTabProps) {
                 reducedMotion={reducedMotion} />
             ))}
 
-            {/* Earthquake ground waves */}
-            {earthquakeActor && isPlaying && !reducedMotion && (
+            {/* Earthquake ground waves — driven from displayActors so they stop after durationFrac */}
+            {displayActors.some(a => a.kind === 'earthquake' && a.active && a.magnitude > 0) && isPlaying && !reducedMotion && (
               <text x={CANVAS_W / 2 + Math.sin(simTime * 12) * 3} y={GROUND_SVG_Y + 14}
                 textAnchor="middle" fontSize="11" fill="#7a6040" fontFamily="Space Mono,monospace">
                 ~~~~~~~~~~~~~~~~~~~~~
