@@ -513,8 +513,11 @@ function SvgBananaBunch({ cx, cy, idx, reducedMotion }: {
 }
 
 // ─── SVG: Banana stack ────────────────────────────────────────────────────────
-function BananaStack({ actor, state, ramp, isCollapsed, reducedMotion }: {
-  actor: LoadActorState; state: TowerState; ramp: number;
+// BananaStack receives a pre-scaled actor from displayActors.
+// visible = Math.round(actor.magnitude) mirrors the solver's Math.round(bananaCount) guard,
+// so the sprite count and kN label always match applyLoadActors exactly.
+function BananaStack({ actor, state, isCollapsed, reducedMotion }: {
+  actor: LoadActorState; state: TowerState;
   isCollapsed: boolean; reducedMotion: boolean;
 }) {
   if (!actor.active || actor.magnitude <= 0) return null;
@@ -531,7 +534,11 @@ function BananaStack({ actor, state, ramp, isCollapsed, reducedMotion }: {
 
   const center = floorNodes.reduce((a, b) => Math.abs(a.pos.x) <= Math.abs(b.pos.x) ? a : b);
   const p = modelToSVG(center.pos);
-  const visible = Math.ceil(actor.magnitude * ramp);
+  // visible mirrors the solver: round the pre-scaled magnitude (no separate * ramp)
+  const visible = Math.round(actor.magnitude);
+  // kN label: weight per bundle from params or default 1500 N
+  const bundleWeightN = (actor.params?.bundleWeightN ?? 1_500);
+  const totalLoadKN = (visible * bundleWeightN) / 1_000;
   const cols = 4;
   const cellW = 16, cellH = 18;
   return (
@@ -558,10 +565,10 @@ function BananaStack({ actor, state, ramp, isCollapsed, reducedMotion }: {
           </g>
         );
       })}
-      {ramp > 0.05 && !isCollapsed && (
-        <text x={p.x} y={p.y - 18 - Math.ceil(actor.magnitude / cols) * cellH - 6}
+      {visible > 0 && !isCollapsed && (
+        <text x={p.x} y={p.y - 18 - Math.ceil(visible / cols) * cellH - 6}
           fontSize="10" textAnchor="middle" fill="#78350f" fontWeight="bold">
-          ×{Math.round(actor.magnitude)} ({(actor.magnitude * 1.5 * ramp).toFixed(1)} kN)
+          ×{visible} ({totalLoadKN.toFixed(1)} kN)
         </text>
       )}
     </g>
@@ -616,7 +623,8 @@ function ElephantEntry({ actor, state, ramp, simTime, simPhase, reducedMotion }:
   actor: LoadActorState; state: TowerState; ramp: number;
   simTime: number; simPhase: SimPhase; reducedMotion: boolean;
 }) {
-  if (!actor.active || actor.magnitude <= 0) return null;
+  // actor is already pre-scaled from displayActors; magnitude=0 means no elephants active
+  if (!actor.active || actor.magnitude < 0.5) return null;
   const targetY = actor.params?.floor !== undefined && actor.params.floor >= 0
     ? actor.params.floor : null;
   const sup = new Set(state.supports.map(s => s.nodeId));
@@ -629,8 +637,8 @@ function ElephantEntry({ actor, state, ramp, simTime, simPhase, reducedMotion }:
     : (() => { const mx = Math.max(...free.map(n => n.pos.y)); return free.filter(n => Math.abs(n.pos.y - mx) < 0.01); })();
 
   const center = modelToSVG(floorNodes.reduce((a, b) => Math.abs(a.pos.x) <= Math.abs(b.pos.x) ? a : b).pos);
-  const count   = Math.round(actor.magnitude);
-  const visible = Math.ceil(count * ramp);
+  // visible = round(scaled magnitude) — mirrors solver's Math.round(elephantCount) exactly
+  const visible = Math.round(actor.magnitude);
   const preset  = actor.params?.massPreset ?? 1;
   // Effective weight per elephant: customWeightKN overrides massPreset (mirrors computeActorLoads)
   const presetWeightKN = [25, 50, 100][Math.max(0, Math.min(2, Math.round(preset)))] ?? 50;
@@ -640,8 +648,8 @@ function ElephantEntry({ actor, state, ramp, simTime, simPhase, reducedMotion }:
   const walkT = simTime * 7;
   const isSafe = simPhase === 'safe';
 
-  // Ground deflection arrows — downward arrows scaled by current ramp load
-  const totalLoadKN = visible * wKN * ramp;
+  // Ground deflection arrows — downward arrows scaled by pre-rounded count (matches solver exactly)
+  const totalLoadKN = visible * wKN;
   const arrowScale  = Math.min(28, totalLoadKN / 20);   // up to 28 px
 
   return (
@@ -959,8 +967,10 @@ function SvgMonkeyBody({ phase, simPhase, simTime, ramp, isCollapsed, reducedMot
   const isWalking    = phase === 'approaching' && !reducedMotion;
   const isScratch    = phase === 'preparing';      // scratching head, eyeing the tower
   const isPushing    = phase === 'acting';
-  const isCelebrating = simPhase === 'safe' && !reducedMotion && !isCollapsed;
-  const isSurprised  = simPhase === 'failed' && !isCollapsed;
+  // Monkey is an adversary: it WANTS the tower to fall.
+  // → Surprised (upset) when tower survives (safe), celebrates when tower collapses (failed).
+  const isSurprised   = simPhase === 'safe'   && !isCollapsed;
+  const isCelebrating = simPhase === 'failed' && !reducedMotion && !isCollapsed;
 
   const walkT = reducedMotion ? 0 : simTime * 9;
   const swing = isWalking ? Math.sin(walkT) : 0;
@@ -2368,14 +2378,14 @@ export default function TestTab({ towerState }: TestTabProps) {
               return arrows;
             })()}
 
-            {/* Banana stacks */}
-            {actors.filter(a => a.kind === 'banana' && a.active).map(a => (
-              <BananaStack key="banana" actor={a} state={towerState} ramp={ramp}
+            {/* Banana stacks — uses pre-scaled actor from displayActors for visual/solver consistency */}
+            {displayActors.filter(a => a.kind === 'banana' && a.active).map(a => (
+              <BananaStack key="banana" actor={a} state={towerState}
                 isCollapsed={phase === 'failed'} reducedMotion={reducedMotion} />
             ))}
 
-            {/* Elephant entry */}
-            {actors.filter(a => a.kind === 'elephant' && a.active).map(a => (
+            {/* Elephant entry — uses pre-scaled actor from displayActors for visual/solver consistency */}
+            {displayActors.filter(a => a.kind === 'elephant' && a.active).map(a => (
               <ElephantEntry key="elephant" actor={a} state={towerState} ramp={ramp}
                 simTime={simTime} simPhase={phase} reducedMotion={reducedMotion} />
             ))}
