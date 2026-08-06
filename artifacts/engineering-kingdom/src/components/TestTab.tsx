@@ -318,19 +318,19 @@ function SupportReactionArrows({ state, result }: {
 // ─── SVG: Per-floor wind arrows ───────────────────────────────────────────────
 // ─── SVG: Wind resultant arrow ────────────────────────────────────────────────
 // When ≥2 horizontal-load actors are active, draws a bold Σ arrow at mid-height.
-// Includes: wind-left, wind-right, wolf, wind-roof (now horizontal), monkey, earthquake.
-function WindResultantArrow({ actors, state, ramp }: {
-  actors: LoadActorState[]; state: TowerState; ramp: number;
+// Accepts pre-scaled actors from buildScaledActors — no internal ramp multiplication.
+function WindResultantArrow({ scaledActors, state }: {
+  scaledActors: LoadActorState[]; state: TowerState;
 }) {
-  const horizontalActors = actors.filter(a => a.active && a.magnitude > 0 &&
+  const horizontalActors = scaledActors.filter(a => a.active && a.magnitude > 0 &&
     (a.kind === 'wind-left' || a.kind === 'wind-right' || a.kind === 'wolf' ||
      a.kind === 'wind-roof' || a.kind === 'monkey' || a.kind === 'earthquake'));
   if (horizontalActors.length < 2) return null;
 
-  // Sum all horizontal loads across every active horizontal actor
+  // Sum all horizontal loads using pre-scaled magnitudes
   let totalFx = 0;
   horizontalActors.forEach(actor => {
-    const loads = computeActorLoads(state, { ...actor, magnitude: actor.magnitude * ramp });
+    const loads = computeActorLoads(state, actor);
     loads.forEach(lv => { totalFx += lv.fx; });
   });
   if (Math.abs(totalFx) < 1) return null;
@@ -370,15 +370,14 @@ function WindResultantArrow({ actors, state, ramp }: {
   );
 }
 
-function WindFloorArrows({ actors, state, ramp }: {
-  actors: LoadActorState[]; state: TowerState; ramp: number;
+function WindFloorArrows({ actors, scaledActors, state, ramp }: {
+  actors: LoadActorState[];      // raw actors (for active detection + gust-phase label)
+  scaledActors: LoadActorState[]; // pre-scaled from buildScaledActors (drives all forces)
+  state: TowerState; ramp: number;
 }) {
-  const windActors = actors.filter(a => a.active && a.magnitude > 0 &&
-    (a.kind === 'wind-left' || a.kind === 'wind-right' || a.kind === 'wolf'));
-  if (windActors.length === 0) return null;
-
-  // Gust-phase label for the primary wind actor
-  const primaryWind = windActors.find(a => a.kind === 'wind-left' || a.kind === 'wind-right');
+  // Gust-phase label — based on raw actor active state and ramp position
+  const primaryWind = actors.find(a => a.active && a.magnitude > 0 &&
+    (a.kind === 'wind-left' || a.kind === 'wind-right'));
   const gustPhase = primaryWind ? windGustPhase(ramp) : null;
   const GUST_LABELS: Record<GustPhase, string> = {
     gather:  '🌀 Gathering…',
@@ -390,28 +389,62 @@ function WindFloorArrows({ actors, state, ramp }: {
   const arrows: ReactNode[] = [];
   const sup = new Set(state.supports.map(s => s.nodeId));
 
-  windActors.forEach(actor => {
-    const loads = computeActorLoads(state, { ...actor, magnitude: actor.magnitude * ramp });
-    loads.forEach(lv => {
-      const node = state.nodes.find(n => n.id === lv.nodeId);
-      if (!node || sup.has(node.id) || Math.abs(lv.fx) < 1) return;
-      const p = modelToSVG(node.pos);
-      const isRight = lv.fx > 0;
-      const len = Math.min(35, Math.abs(lv.fx) / 200);
-      const x1 = isRight ? p.x - len : p.x + len;
-      arrows.push(
-        <g key={`wind-${actor.kind}-${lv.nodeId}`}>
-          <line x1={x1} y1={p.y} x2={p.x} y2={p.y}
-            stroke={actor.kind === 'wolf' ? '#9333ea' : '#2563eb'}
-            strokeWidth={2} strokeLinecap="round" markerEnd="url(#arrow-wind)" />
-          <text x={isRight ? x1 - 4 : x1 + 4} y={p.y - 5}
-            fontSize="8" fill="#1d4ed8" textAnchor={isRight ? 'end' : 'start'}>
-            {(Math.abs(lv.fx) / 1000).toFixed(1)}kN
-          </text>
-        </g>,
-      );
+  // ── Per-floor lateral arrows (wind-left, wind-right, wolf) ─────────────────
+  const lateralKinds = new Set(['wind-left', 'wind-right', 'wolf']);
+  scaledActors
+    .filter(a => a.active && a.magnitude > 0 && lateralKinds.has(a.kind))
+    .forEach(actor => {
+      const loads = computeActorLoads(state, actor); // magnitude already scaled
+      loads.forEach(lv => {
+        const node = state.nodes.find(n => n.id === lv.nodeId);
+        if (!node || sup.has(node.id) || Math.abs(lv.fx) < 1) return;
+        const p = modelToSVG(node.pos);
+        const isRight = lv.fx > 0;
+        const len = Math.min(35, Math.abs(lv.fx) / 200);
+        const x1 = isRight ? p.x - len : p.x + len;
+        arrows.push(
+          <g key={`wind-${actor.kind}-${lv.nodeId}`}>
+            <line x1={x1} y1={p.y} x2={p.x} y2={p.y}
+              stroke={actor.kind === 'wolf' ? '#9333ea' : '#2563eb'}
+              strokeWidth={2} strokeLinecap="round" markerEnd="url(#arrow-wind)" />
+            <text x={isRight ? x1 - 4 : x1 + 4} y={p.y - 5}
+              fontSize="8" fill="#1d4ed8" textAnchor={isRight ? 'end' : 'start'}>
+              {(Math.abs(lv.fx) / 1000).toFixed(1)}kN
+            </text>
+          </g>,
+        );
+      });
     });
-  });
+
+  // ── Roof-gust horizontal arrows (wind-roof — distinct teal colour) ──────────
+  scaledActors
+    .filter(a => a.active && a.magnitude > 0 && a.kind === 'wind-roof')
+    .forEach(actor => {
+      const loads = computeActorLoads(state, actor);
+      loads.forEach(lv => {
+        const node = state.nodes.find(n => n.id === lv.nodeId);
+        if (!node || sup.has(node.id) || Math.abs(lv.fx) < 1) return;
+        const p = modelToSVG(node.pos);
+        const isRight = lv.fx > 0;
+        const len = Math.min(38, Math.abs(lv.fx) / 200 + 8);
+        const x1 = isRight ? p.x - len : p.x + len;
+        arrows.push(
+          <g key={`roof-gust-${lv.nodeId}`}>
+            <line x1={x1} y1={p.y} x2={p.x} y2={p.y}
+              stroke="#0891b2" strokeWidth={2.5} strokeLinecap="round"
+              strokeDasharray="5,3"
+              markerEnd="url(#arrow-roof)" />
+            <text x={isRight ? x1 - 4 : x1 + 4} y={p.y + 10}
+              fontSize="8" fill="#0e7490" textAnchor={isRight ? 'end' : 'start'}>
+              🌀{(Math.abs(lv.fx) / 1000).toFixed(1)}kN
+            </text>
+          </g>,
+        );
+      });
+    });
+
+  const hasAnyArrow = arrows.length > 0 || (gustPhase !== null && ramp > 0.05);
+  if (!hasAnyArrow) return null;
 
   // Find a good Y position for the gust-phase label (just above the top arrow)
   const topNodeY = state.nodes
@@ -425,6 +458,9 @@ function WindFloorArrows({ actors, state, ramp }: {
         <marker id="arrow-wind" markerWidth="6" markerHeight="5" refX="6" refY="2.5" orient="auto">
           <polygon points="0 0, 6 2.5, 0 5" fill="#2563eb" />
         </marker>
+        <marker id="arrow-roof" markerWidth="6" markerHeight="5" refX="6" refY="2.5" orient="auto">
+          <polygon points="0 0, 6 2.5, 0 5" fill="#0891b2" />
+        </marker>
       </defs>
       {arrows}
       {/* Gust-phase label */}
@@ -435,8 +471,8 @@ function WindFloorArrows({ actors, state, ramp }: {
           {GUST_LABELS[gustPhase]}
         </text>
       )}
-      {/* Vector-sum resultant when ≥2 wind actors */}
-      <WindResultantArrow actors={actors} state={state} ramp={ramp} />
+      {/* Vector-sum resultant when ≥2 horizontal actors */}
+      <WindResultantArrow scaledActors={scaledActors} state={state} />
     </>
   );
 }
@@ -1169,6 +1205,30 @@ function ActorControlPanel({
               ))}
             </div>
           </div>
+          {/* Push speed: rampRate scales how fast force builds — wired to buildScaledActors */}
+          <div className="flex items-center gap-1">
+            <span className="text-gray-400 w-14 shrink-0">Push speed</span>
+            <div className="flex gap-1">
+              {([0.5, 1, 2] as const).map(r => (
+                <button key={r} onClick={() => setParam('rampRate', r)}
+                  className={`px-2 py-0.5 rounded text-xs font-semibold transition ${
+                    (actor.params?.rampRate ?? 1) === r ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                  {r === 0.5 ? 'Slow' : r === 1 ? 'Normal' : 'Fast'}
+                </button>
+              ))}
+            </div>
+          </div>
+          {/* Duration: fraction of simulation the monkey stays active */}
+          <div className="flex items-center gap-1">
+            <span className="text-gray-400 w-14 shrink-0">Duration</span>
+            <input type="range" min={0.1} max={1} step={0.1}
+              value={actor.params?.durationFrac ?? 1}
+              onChange={e => setParam('durationFrac', Number(e.target.value))}
+              className="flex-1 accent-primary h-1.5" />
+            <span className="text-gray-500 w-10 text-right">
+              {Math.round((actor.params?.durationFrac ?? 1) * 100)}%
+            </span>
+          </div>
         </>
       )}
 
@@ -1212,6 +1272,17 @@ function ActorControlPanel({
               </span>
             </div>
           )}
+          {/* Duration: fraction of simulation the wolf blows */}
+          <div className="flex items-center gap-1">
+            <span className="text-gray-400 w-14 shrink-0">Duration</span>
+            <input type="range" min={0.1} max={1} step={0.1}
+              value={actor.params?.durationFrac ?? 1}
+              onChange={e => setParam('durationFrac', Number(e.target.value))}
+              className="flex-1 accent-primary h-1.5" />
+            <span className="text-gray-500 w-10 text-right">
+              {Math.round((actor.params?.durationFrac ?? 1) * 100)}%
+            </span>
+          </div>
         </>
       )}
 
@@ -1222,13 +1293,28 @@ function ActorControlPanel({
             <span className="text-gray-400 w-14 shrink-0">Mass</span>
             <div className="flex flex-col gap-0.5 flex-1">
               {MASS_LABELS.map((label, i) => (
-                <button key={i} onClick={() => setParam('massPreset', i)}
+                <button key={i}
+                  onClick={() => { const { customWeightKN: _cwk, ...rest } = actor.params ?? {}; onUpdate(actor.kind, { params: { ...rest, massPreset: i } }); }}
                   className={`px-2 py-0.5 rounded text-xs font-semibold transition text-left ${
-                    Math.round(actor.params?.massPreset ?? 1) === i ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                    actor.params?.customWeightKN === undefined && Math.round(actor.params?.massPreset ?? 1) === i
+                      ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
                   {label}
                 </button>
               ))}
             </div>
+          </div>
+          {/* Custom weight: overrides preset — directly wired to solver load */}
+          <div className="flex items-center gap-1">
+            <span className="text-gray-400 w-14 shrink-0">Custom kN</span>
+            <input type="range" min={5} max={300} step={5}
+              value={actor.params?.customWeightKN ?? [25, 50, 100][Math.round(actor.params?.massPreset ?? 1)]}
+              onChange={e => setParam('customWeightKN', Number(e.target.value))}
+              className="flex-1 accent-primary h-1.5" />
+            <span className="text-gray-500 w-12 text-right">
+              {actor.params?.customWeightKN !== undefined
+                ? `${actor.params.customWeightKN}kN`
+                : [25, 50, 100][Math.round(actor.params?.massPreset ?? 1)] + 'kN'}
+            </span>
           </div>
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Floor</span>
@@ -1243,14 +1329,27 @@ function ActorControlPanel({
 
       {/* Banana controls */}
       {actor.kind === 'banana' && (
-        <div className="flex items-center gap-1">
-          <span className="text-gray-400 w-14 shrink-0">Floor</span>
-          <select value={actor.params?.floor ?? -1}
-            onChange={e => setParam('floor', Number(e.target.value))}
-            className="text-xs border rounded px-1 py-0.5 flex-1">
-            {floorOpts.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-        </div>
+        <>
+          <div className="flex items-center gap-1">
+            <span className="text-gray-400 w-14 shrink-0">Floor</span>
+            <select value={actor.params?.floor ?? -1}
+              onChange={e => setParam('floor', Number(e.target.value))}
+              className="text-xs border rounded px-1 py-0.5 flex-1">
+              {floorOpts.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </div>
+          {/* Bundle weight: heavier bundles increase vertical load per bundle — wired to solver */}
+          <div className="flex items-center gap-1">
+            <span className="text-gray-400 w-14 shrink-0">kg/bundle</span>
+            <input type="range" min={50} max={500} step={50}
+              value={(actor.params?.bundleWeightN ?? 1_500) / 10}
+              onChange={e => setParam('bundleWeightN', Number(e.target.value) * 10)}
+              className="flex-1 accent-primary h-1.5" />
+            <span className="text-gray-500 w-12 text-right">
+              {Math.round((actor.params?.bundleWeightN ?? 1_500) / 10)}kg
+            </span>
+          </div>
+        </>
       )}
 
       {/* Earthquake controls */}
@@ -1287,6 +1386,17 @@ function ActorControlPanel({
                 </button>
               ))}
             </div>
+          </div>
+          {/* Duration: fraction of simulation during which earthquake forces are applied */}
+          <div className="flex items-center gap-1">
+            <span className="text-gray-400 w-14 shrink-0">Duration</span>
+            <input type="range" min={0.1} max={1} step={0.1}
+              value={actor.params?.durationFrac ?? 1}
+              onChange={e => setParam('durationFrac', Number(e.target.value))}
+              className="flex-1 accent-primary h-1.5" />
+            <span className="text-gray-500 w-10 text-right">
+              {Math.round((actor.params?.durationFrac ?? 1) * 100)}%
+            </span>
           </div>
         </>
       )}
@@ -1331,6 +1441,17 @@ function ActorControlPanel({
               </span>
             </div>
           )}
+          {/* Duration: fraction of simulation during which roof gust is active */}
+          <div className="flex items-center gap-1">
+            <span className="text-gray-400 w-14 shrink-0">Duration</span>
+            <input type="range" min={0.1} max={1} step={0.1}
+              value={actor.params?.durationFrac ?? 1}
+              onChange={e => setParam('durationFrac', Number(e.target.value))}
+              className="flex-1 accent-primary h-1.5" />
+            <span className="text-gray-500 w-10 text-right">
+              {Math.round((actor.params?.durationFrac ?? 1) * 100)}%
+            </span>
+          </div>
         </>
       )}
 
@@ -1389,6 +1510,18 @@ function ActorControlPanel({
             <span className="text-gray-500 w-10 text-right">
               {(actor.params?.visualOnly ?? 0) === 1 ? '—' :
                `${Math.round((actor.params?.damageFraction ?? 0.5) * 100)}%`}
+            </span>
+          </div>
+          {/* Storm intensity: 1–5, amplifies effective damageFraction in buildScaledActors */}
+          <div className="flex items-center gap-1">
+            <span className="text-gray-400 w-14 shrink-0">Intensity</span>
+            <input type="range" min={1} max={5} step={1}
+              value={actor.params?.intensity ?? 1}
+              onChange={e => setParam('intensity', Number(e.target.value))}
+              className="flex-1 accent-primary h-1.5"
+              disabled={(actor.params?.visualOnly ?? 0) === 1} />
+            <span className="text-gray-500 w-10 text-right">
+              {(actor.params?.visualOnly ?? 0) === 1 ? '—' : `⚡${actor.params?.intensity ?? 1}`}
             </span>
           </div>
           <div className="text-[9px] text-amber-600 italic">
@@ -1583,6 +1716,18 @@ export default function TestTab({ towerState }: TestTabProps) {
 
   const reducedMotion = getState().preferences.reducedMotion ||
     (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  // soundEnabled: false = muted; TestTab respects this flag (no sound implemented yet,
+  // but the value is wired here so future sound effects can check it).
+  const soundEnabled: boolean = getState().preferences.soundEnabled ?? true;
+
+  // ── Pre-scaled actor list: single source of truth for all force displays ────
+  // Passed down to WindFloorArrows, WindResultantArrow, and active load summary.
+  // Using useMemo so the same array reference drives all displays in one render.
+  const displayActors = useMemo(
+    () => buildScaledActors(actors, ramp, simTime, activeMembers.length),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [actors, ramp, simTime, activeMembers.length],
+  );
 
   // ── Solve on ramp/actor/simTime change ─────────────────────────────────────
   // pulseKey includes simTime only when a time-varying actor (pulsed/gusting) is active,
@@ -2182,14 +2327,13 @@ export default function TestTab({ towerState }: TestTabProps) {
                 state={towerState} result={displayResult} />
             )}
 
-            {/* Per-floor wind arrows */}
-            <WindFloorArrows actors={actors} state={towerState} ramp={ramp} />
+            {/* Per-floor wind and roof-gust arrows — uses pre-scaled displayActors */}
+            <WindFloorArrows actors={actors} scaledActors={displayActors} state={towerState} ramp={ramp} />
 
             {/* Vertical force arrows */}
             {hasStructure && displayResult && !displayResult.isMechanism && (() => {
               const arrows: ReactNode[] = [];
-              const scaledActors = buildScaledActors(actors, ramp, simTime, activeMembers.length);
-              const allLV = scaledActors.flatMap(a => computeActorLoads(towerState, a));
+              const allLV = displayActors.flatMap(a => computeActorLoads(towerState, a));
               towerState.nodes.forEach(node => {
                 const p = modelToSVG(node.pos);
                 const fy = allLV.filter(lv => lv.nodeId === node.id).reduce((s, lv) => s + lv.fy, 0);
@@ -2333,12 +2477,12 @@ export default function TestTab({ towerState }: TestTabProps) {
             <div className="text-xs text-red-600 font-bold text-center">Mechanism!</div>
           )}
 
-          {/* Active load summary */}
+          {/* Active load summary — uses displayActors (pre-scaled) to match solver */}
           {actors.some(a => a.active) && ramp > 0 && (
             <div className="text-[9px] text-gray-400 text-center mt-1 space-y-0.5">
-              {actors.filter(a => a.active && a.magnitude > 0).map(a => {
+              {displayActors.filter(a => a.active && a.magnitude > 0).map(a => {
                 const meta = ACTOR_META[a.kind];
-                const loads = computeActorLoads(towerState, { ...a, magnitude: a.magnitude * ramp });
+                const loads = computeActorLoads(towerState, a); // magnitude already scaled
                 const totalF = loads.reduce((s, lv) => s + Math.sqrt(lv.fx ** 2 + lv.fy ** 2), 0);
                 return totalF > 0.1 ? (
                   <div key={a.kind}>{meta?.emoji} {(totalF / 1000).toFixed(2)} kN</div>

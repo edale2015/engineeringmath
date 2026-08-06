@@ -141,8 +141,9 @@ export function computeBananaLoads(
   state: TowerState,
   count: number,
   targetY?: number, // model-space y of target floor (undefined = roof)
+  bundleWeightN?: number, // per-bundle weight in N (default 1500 N = 150 kg)
 ): LoadVector[] {
-  const BUNDLE_WEIGHT_N = 1_500; // 150 kg × g ≈ 1.47 kN, round to 1.5 kN
+  const BUNDLE_WEIGHT_N = bundleWeightN ?? 1_500; // 150 kg × g ≈ 1.47 kN, round to 1.5 kN
   const targets = targetY !== undefined ? nodesAtStory(state, targetY) : roofNodes(state);
   if (targets.length === 0) return [];
   const forcePerNode = -(count * BUNDLE_WEIGHT_N) / targets.length;
@@ -233,9 +234,16 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
     }
 
     case 'elephant': {
-      const massPreset = actor.params?.massPreset ?? 1; // 0=small(25kN), 1=medium(50kN), 2=large(100kN)
-      const presetWeights = [25_000, 50_000, 100_000];
-      const weightN = presetWeights[Math.max(0, Math.min(2, Math.round(massPreset)))] ?? 50_000;
+      // params.customWeightKN: when set, overrides the mass preset entirely.
+      const customKN = actor.params?.customWeightKN as number | undefined;
+      let weightN: number;
+      if (customKN !== undefined && customKN > 0) {
+        weightN = customKN * 1_000;
+      } else {
+        const massPreset = actor.params?.massPreset ?? 1; // 0=small(25kN), 1=medium(50kN), 2=large(100kN)
+        const presetWeights = [25_000, 50_000, 100_000];
+        weightN = presetWeights[Math.max(0, Math.min(2, Math.round(massPreset)))] ?? 50_000;
+      }
       // Normalize sentinel: floor < 0 (e.g. -1 = "Roof") means use roof nodes
       const rawElephantFloor = actor.params?.floor;
       const targetY = (rawElephantFloor !== undefined && rawElephantFloor >= 0) ? rawElephantFloor : undefined;
@@ -246,7 +254,9 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
       // Normalize sentinel: floor < 0 (e.g. -1 = "Roof") means use roof nodes
       const rawFloor = actor.params?.floor;
       const targetY = (rawFloor !== undefined && rawFloor >= 0) ? rawFloor : undefined;
-      return computeBananaLoads(state, Math.max(1, Math.round(actor.magnitude)), targetY);
+      // params.bundleWeightN: custom per-bundle weight in N (overrides 1500 N default).
+      const bundleWeightN = (actor.params?.bundleWeightN as number | undefined) ?? undefined;
+      return computeBananaLoads(state, Math.max(1, Math.round(actor.magnitude)), targetY, bundleWeightN);
     }
 
     case 'wind-left':
@@ -304,6 +314,18 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
  * @param simTime          Elapsed simulation time in seconds.
  * @param activeMemberCount  Number of active non-ghost members (for lightning targeting).
  */
+/**
+ * Additional per-actor params respected by buildScaledActors (all optional):
+ *   params.rampRate      — [0.5–3] speed multiplier: actor reaches full force at ramp=1/rampRate.
+ *                          Default 1 (normal). Fast=2 means full force at 50% sim.
+ *   params.durationFrac  — [0.1–1] fraction of sim after which actor force drops to zero.
+ *                          Default 1 (active for entire simulation).
+ *   params.pulsed        — (wind-roof) 0=steady, 1=sinusoidal oscillation at gustFreq Hz.
+ *   params.gustFreq      — (wind-roof pulsed / wolf gusting) oscillation Hz.
+ *   params.gusting       — (wolf) 0=steady, 1=half-rectified gust at gustFreq Hz.
+ *   params.randomTarget  — (lightning) 0=fixed target, 1=cycle members at 0.5*intensity Hz.
+ *   params.intensity     — (lightning) 1–5; amplifies effective damage fraction.
+ */
 export function buildScaledActors(
   actors: LoadActorState[],
   ramp: number,
@@ -311,7 +333,14 @@ export function buildScaledActors(
   activeMemberCount = 0,
 ): LoadActorState[] {
   return actors.map(a => {
-    const baseMag = a.magnitude * ramp;
+    // ── Per-actor temporal controls ─────────────────────────────────────────
+    // rampRate: how fast this actor's force builds — higher = faster.
+    const rampRate = Math.max(0.1, (a.params?.rampRate as number | undefined) ?? 1);
+    // durationFrac: fraction of sim beyond which this actor is silent.
+    const durationFrac = Math.max(0.01, Math.min(1, (a.params?.durationFrac as number | undefined) ?? 1));
+    // Per-actor effective ramp: builds at rampRate, then cuts to zero after durationFrac.
+    const actorRamp = ramp <= durationFrac ? Math.min(1, ramp * rampRate) : 0;
+    const baseMag = a.magnitude * actorRamp;
 
     // Pulsed roof gust — full sinusoidal oscillation between 0 and magnitude.
     if (a.kind === 'wind-roof' && a.params?.pulsed === 1) {
@@ -327,10 +356,20 @@ export function buildScaledActors(
       return { ...a, magnitude: baseMag * pulse };
     }
 
-    // Lightning with random target — cycles the targeted member index at ~0.5 Hz.
-    if (a.kind === 'lightning' && a.params?.randomTarget === 1 && activeMemberCount > 0) {
-      const idx = Math.floor(simTime * 0.5) % activeMemberCount;
-      return { ...a, magnitude: baseMag, params: { ...a.params, targetMemberIndex: idx } };
+    // Lightning — random target cycling + intensity amplification.
+    if (a.kind === 'lightning') {
+      const intensity = Math.max(1, Math.min(5, (a.params?.intensity as number | undefined) ?? 1));
+      // intensity amplifies damageFraction (more intense storm → more structural damage per strike)
+      const baseDamage = a.params?.damageFraction ?? 0.5;
+      const effectiveDamage = Math.min(0.95, baseDamage * Math.sqrt(intensity));
+      const newParams = { ...a.params, damageFraction: effectiveDamage };
+
+      if (a.params?.randomTarget === 1 && activeMemberCount > 0) {
+        const cycleHz = 0.5 * intensity;
+        const idx = Math.floor(simTime * cycleHz) % activeMemberCount;
+        return { ...a, magnitude: baseMag, params: { ...newParams, targetMemberIndex: idx } };
+      }
+      return { ...a, magnitude: baseMag, params: newParams };
     }
 
     return { ...a, magnitude: baseMag };
