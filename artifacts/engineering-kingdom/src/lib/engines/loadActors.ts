@@ -160,10 +160,14 @@ export function computeWindLoads(
   magnitude: number,
 ): LoadVector[] {
   if (direction === 'wind-roof') {
+    // Roof Gust: horizontal force applied only at the topmost (roof) nodes.
+    // A positive magnitude with sign +1 pushes right; sign -1 pushes left.
+    // The third argument carries the direction sign (default +1 = rightward).
     const targets = roofNodes(state);
     if (targets.length === 0) return [];
-    const forcePerNode = -magnitude / targets.length; // downward
-    return targets.map(n => ({ actorKind: direction, nodeId: n.id, fx: 0, fy: forcePerNode }));
+    // Note: caller passes sign via the `magnitude` sign — positive = rightward.
+    const forcePerNode = magnitude / targets.length;
+    return targets.map(n => ({ actorKind: direction, nodeId: n.id, fx: forcePerNode, fy: 0 }));
   }
   const sign = direction === 'wind-right' ? 1 : -1;
   return heightProportionalLoads(state, magnitude * sign, direction);
@@ -251,8 +255,11 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
     case 'wind-right':
       return computeWindLoads(state, 'wind-right', actor.magnitude);
 
-    case 'wind-roof':
-      return computeWindLoads(state, 'wind-roof', actor.magnitude);
+    case 'wind-roof': {
+      // Direction: +1 = rightward, -1 = leftward (stored in params.direction)
+      const roofDir = (actor.params?.direction ?? 1) as 1 | -1;
+      return computeWindLoads(state, 'wind-roof', actor.magnitude * roofDir);
+    }
 
     case 'lightning':
       // Lightning modifies capacity, not forces — handled separately in applyLoadActors.
@@ -312,8 +319,9 @@ export function applyLoadActors(base: TowerState, actors: LoadActorState[]): Tow
   };
 
   // ── Step 3: lightning damage ──────────────────────────────────────────────
+  // Skip capacity mutation when visualOnly flag is set (educational display mode).
   const lightning = actors.find(a => a.kind === 'lightning' && a.active && a.magnitude > 0);
-  if (lightning) {
+  if (lightning && !lightning.params?.visualOnly) {
     const damageFraction = Math.max(0, Math.min(1, lightning.params?.damageFraction ?? 0.5));
     const targetIdx = Math.floor(lightning.params?.targetMemberIndex ?? 0);
     const activeMembers = state.members.filter(m => m.active && !m.isGhost);

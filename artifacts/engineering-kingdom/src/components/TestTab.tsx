@@ -317,17 +317,19 @@ function SupportReactionArrows({ state, result }: {
 
 // ─── SVG: Per-floor wind arrows ───────────────────────────────────────────────
 // ─── SVG: Wind resultant arrow ────────────────────────────────────────────────
-// When ≥2 wind actors are active, draws a bold vector-sum arrow at mid-height.
+// When ≥2 horizontal-load actors are active, draws a bold Σ arrow at mid-height.
+// Includes: wind-left, wind-right, wolf, wind-roof (now horizontal), monkey, earthquake.
 function WindResultantArrow({ actors, state, ramp }: {
   actors: LoadActorState[]; state: TowerState; ramp: number;
 }) {
-  const windActors = actors.filter(a => a.active && a.magnitude > 0 &&
-    (a.kind === 'wind-left' || a.kind === 'wind-right' || a.kind === 'wolf'));
-  if (windActors.length < 2) return null;
+  const horizontalActors = actors.filter(a => a.active && a.magnitude > 0 &&
+    (a.kind === 'wind-left' || a.kind === 'wind-right' || a.kind === 'wolf' ||
+     a.kind === 'wind-roof' || a.kind === 'monkey' || a.kind === 'earthquake'));
+  if (horizontalActors.length < 2) return null;
 
-  // Sum all horizontal loads across all active wind actors
+  // Sum all horizontal loads across every active horizontal actor
   let totalFx = 0;
-  windActors.forEach(actor => {
+  horizontalActors.forEach(actor => {
     const loads = computeActorLoads(state, { ...actor, magnitude: actor.magnitude * ramp });
     loads.forEach(lv => { totalFx += lv.fx; });
   });
@@ -1276,9 +1278,52 @@ function ActorControlPanel({
         </>
       )}
 
+      {/* Roof Gust controls */}
+      {actor.kind === 'wind-roof' && (
+        <>
+          <div className="flex items-center gap-1">
+            <span className="text-gray-400 w-14 shrink-0">Direction</span>
+            <div className="flex gap-1">
+              {([1, -1] as const).map(d => (
+                <button key={d} onClick={() => setParam('direction', d)}
+                  className={`px-2 py-0.5 rounded text-xs font-semibold transition ${
+                    (actor.params?.direction ?? 1) === d ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                  {d === 1 ? '→ Right' : '← Left'}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center gap-1">
+            <span className="text-gray-400 w-14 shrink-0">Mode</span>
+            <div className="flex gap-1">
+              {[0, 1].map(g => (
+                <button key={g} onClick={() => setParam('pulsed', g)}
+                  className={`px-2 py-0.5 rounded text-xs font-semibold transition ${
+                    (actor.params?.pulsed ?? 0) === g ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                  {g === 0 ? 'Steady' : 'Pulsed'}
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+
       {/* Lightning controls */}
       {actor.kind === 'lightning' && (
         <>
+          {/* Visual-only toggle: bypasses capacity reduction (educational display mode) */}
+          <div className="flex items-center gap-1">
+            <span className="text-gray-400 w-14 shrink-0">Mode</span>
+            <div className="flex gap-1">
+              {[0, 1].map(vo => (
+                <button key={vo} onClick={() => setParam('visualOnly', vo)}
+                  className={`px-2 py-0.5 rounded text-xs font-semibold transition ${
+                    (actor.params?.visualOnly ?? 0) === vo ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                  {vo === 0 ? 'Damage' : 'Visual only'}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Target</span>
             <input type="range" min={0} max={Math.max(0, memberCount - 1)} step={1}
@@ -1294,12 +1339,18 @@ function ActorControlPanel({
             <input type="range" min={0.05} max={0.95} step={0.05}
               value={actor.params?.damageFraction ?? 0.5}
               onChange={e => setParam('damageFraction', Number(e.target.value))}
-              className="flex-1 accent-primary h-1.5" />
+              className="flex-1 accent-primary h-1.5"
+              disabled={(actor.params?.visualOnly ?? 0) === 1} />
             <span className="text-gray-500 w-10 text-right">
-              {Math.round((actor.params?.damageFraction ?? 0.5) * 100)}%
+              {(actor.params?.visualOnly ?? 0) === 1 ? '—' :
+               `${Math.round((actor.params?.damageFraction ?? 0.5) * 100)}%`}
             </span>
           </div>
-          <div className="text-[9px] text-amber-600 italic">Simplified educational model</div>
+          <div className="text-[9px] text-amber-600 italic">
+            {(actor.params?.visualOnly ?? 0) === 1
+              ? 'Visual-only: lightning shown, no damage applied'
+              : 'Simplified educational model — reduces member capacity'}
+          </div>
         </>
       )}
     </div>
@@ -1684,6 +1735,13 @@ export default function TestTab({ towerState }: TestTabProps) {
     setIsPlaying(false); setRamp(0); setSimTime(0);
     setPhase('idle'); setLiveResult(null); setFailureResult(null);
     setFailSeq(null); setShowFailureCard(false); setSelectedMemberId(null);
+    // Reset also deactivates all actors so the simulation starts from a clean state
+    setActors(prev => prev.map(a => ({ ...a, active: false })));
+  }, []);
+
+  const handleClearLoads = useCallback(() => {
+    // Deactivate all actors without touching ramp/phase (use mid-sim to remove loads)
+    setActors(prev => prev.map(a => ({ ...a, active: false })));
   }, []);
 
   const handleFindFailure = useCallback(() => {
@@ -1801,6 +1859,11 @@ export default function TestTab({ towerState }: TestTabProps) {
         <button onClick={handleReset}
           className="px-2.5 py-1.5 rounded-lg bg-gray-400 text-white font-bold text-sm hover:bg-gray-500 transition">
           Reset
+        </button>
+        <button onClick={handleClearLoads}
+          disabled={!actors.some(a => a.active)}
+          className="px-2.5 py-1.5 rounded-lg bg-orange-400 text-white font-bold text-sm disabled:opacity-40 hover:bg-orange-500 transition">
+          Clear Loads
         </button>
 
         {/* Speed control */}

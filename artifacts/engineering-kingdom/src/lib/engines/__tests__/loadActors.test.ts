@@ -328,10 +328,17 @@ describe('computeWindLoads', () => {
     expect(loads.reduce((s, lv) => s + lv.fx, 0)).toBeGreaterThan(0);
   });
 
-  it('wind-roof produces negative fy on roof nodes', () => {
+  it('wind-roof produces positive fx on roof nodes (horizontal rightward)', () => {
+    // wind-roof is now a horizontal force at roof nodes (magnitude > 0 = rightward)
     const loads = computeWindLoads(tower, 'wind-roof', 2000);
-    expect(loads.reduce((s, lv) => s + lv.fy, 0)).toBeLessThan(0);
+    expect(loads.reduce((s, lv) => s + lv.fx, 0)).toBeCloseTo(2000, 0);
+    expect(loads.every(lv => lv.fy === 0)).toBe(true);  // no vertical component
     expect(loads[0].actorKind).toBe('wind-roof');
+  });
+
+  it('wind-roof with negative magnitude produces leftward force', () => {
+    const loads = computeWindLoads(tower, 'wind-roof', -2000);
+    expect(loads.reduce((s, lv) => s + lv.fx, 0)).toBeCloseTo(-2000, 0);
   });
 
   it('total wind-right force equals magnitude', () => {
@@ -359,16 +366,28 @@ describe('computeWindLoads', () => {
   });
 
   it('[spec-5] three simultaneous winds (left + right + roof) each contribute', () => {
+    // wind-roof is now horizontal. Default direction = +1 (rightward).
+    // Net fx = -1000 (left) + 2000 (right) + 1500 (roof right) = 2500
     const actors: LoadActorState[] = [
       { kind: 'wind-left',  active: true, magnitude: 1000, targetStory: 0, params: {} },
       { kind: 'wind-right', active: true, magnitude: 2000, targetStory: 0, params: {} },
-      { kind: 'wind-roof',  active: true, magnitude: 1500, targetStory: 0, params: {} },
+      { kind: 'wind-roof',  active: true, magnitude: 1500, targetStory: 0, params: { direction: 1 } },
     ];
     const loaded = applyLoadActors(tower, actors);
     const netFx = loaded.nodes.reduce((s, n) => s + n.fx, 0);
     const netFy = loaded.nodes.reduce((s, n) => s + n.fy, 0);
-    expect(netFx).toBeCloseTo(1000, 0);   // 2000 − 1000 = 1000 rightward
-    expect(netFy).toBeLessThan(-100);      // roof gust is downward
+    expect(netFx).toBeCloseTo(2500, 0);   // -1000 + 2000 + 1500 = 2500 rightward
+    expect(Math.abs(netFy)).toBeLessThan(1); // no vertical component from any actor
+  });
+
+  it('[spec-5] wind-roof leftward (direction=-1) subtracts from rightward total', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'wind-right', active: true, magnitude: 3000, targetStory: 0, params: {} },
+      { kind: 'wind-roof',  active: true, magnitude: 1000, targetStory: 0, params: { direction: -1 } },
+    ];
+    const loaded = applyLoadActors(tower, actors);
+    const netFx = loaded.nodes.reduce((s, n) => s + n.fx, 0);
+    expect(netFx).toBeCloseTo(2000, 0);   // 3000 − 1000 = 2000 rightward
   });
 });
 
@@ -405,6 +424,48 @@ describe('lightning damage (spec-6)', () => {
     ];
     const result = applyLoadActors(tower, actors);
     expect(result.members.filter(m => m.active)[0].tensileCapacity).toBe(orig);
+  });
+
+  it('[spec-6] visual-only lightning does NOT reduce member capacity', () => {
+    const orig = tower.members.filter(m => m.active)[0].tensileCapacity;
+    const actors: LoadActorState[] = [
+      { kind: 'lightning', active: true, magnitude: 1, targetStory: 0,
+        params: { targetMemberIndex: 0, damageFraction: 0.8, visualOnly: 1 } },
+    ];
+    const result = applyLoadActors(tower, actors);
+    // visualOnly=1 → capacity is unchanged even though actor is active
+    expect(result.members.filter(m => m.active)[0].tensileCapacity).toBe(orig);
+  });
+
+  it('[spec-6] visual-only=0 (falsy) still applies damage', () => {
+    const orig = tower.members.filter(m => m.active)[0].tensileCapacity;
+    const actors: LoadActorState[] = [
+      { kind: 'lightning', active: true, magnitude: 1, targetStory: 0,
+        params: { targetMemberIndex: 0, damageFraction: 0.4, visualOnly: 0 } },
+    ];
+    const result = applyLoadActors(tower, actors);
+    expect(result.members.filter(m => m.active)[0].tensileCapacity)
+      .toBeCloseTo(orig * 0.6, 2);
+  });
+});
+
+// ─── 6b. wind-roof resultant sign ────────────────────────────────────────────
+
+describe('wind-roof resultant (spec-5b)', () => {
+  it('wind-roof direction=+1 produces rightward fx only (no fy)', () => {
+    const loads = computeWindLoads(tower, 'wind-roof', 4000);
+    expect(loads.reduce((s, lv) => s + lv.fx, 0)).toBeCloseTo(4000, 0);
+    expect(loads.every(lv => lv.fy === 0)).toBe(true);
+  });
+
+  it('wind-roof targets only roof nodes', () => {
+    const loads = computeWindLoads(tower, 'wind-roof', 4000);
+    const sup = new Set(tower.supports.map(s => s.nodeId));
+    const freeNodes = tower.nodes.filter(n => !sup.has(n.id));
+    const maxY = Math.max(...freeNodes.map(n => n.pos.y));
+    const roofNodeIds = new Set(freeNodes.filter(n => Math.abs(n.pos.y - maxY) < 0.01).map(n => n.id));
+    // Every loaded node must be a roof node
+    loads.forEach(lv => expect(roofNodeIds.has(lv.nodeId)).toBe(true));
   });
 });
 
