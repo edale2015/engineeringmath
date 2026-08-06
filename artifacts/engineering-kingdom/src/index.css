@@ -772,4 +772,28 @@
   .candy-fail-warn {
     animation: candy-fail-warn 0.7s ease-in-out infinite;
   }
+
+  /* ── Math-highlight overlays (Task #57) ─────────────────────────────────── */
+
+  /* Pulsing teal ring at highlighted member endpoints */
+  @keyframes math-node-pulse {
+    0%, 100% { transform: scale(1);    opacity: 0.9; }
+    50%       { transform: scale(1.38); opacity: 0.45; }
+  }
+  .math-node-pulse {
+    animation: math-node-pulse 1.2s ease-in-out infinite;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  /* Annotation box slides in from slightly above */
+  @keyframes math-dim-appear {
+    from { opacity: 0; transform: scale(0.88) translateY(6px); }
+    to   { opacity: 1; transform: scale(1)    translateY(0);   }
+  }
+  .math-dim-appear {
+    animation: math-dim-appear 0.22s ease-out both;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
 }

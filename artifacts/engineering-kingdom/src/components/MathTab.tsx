@@ -647,6 +647,18 @@ export default function MathTab({ towerState, solverResult, onHighlight, highlig
 
   const isHighlighted = useCallback((id: string | null) => !!id && id === highlightedMathId, [highlightedMathId]);
 
+  // Auto-fade: clear the canvas highlight 4 seconds after any click so it
+  // doesn't permanently confuse the view. Clicking the same term again or
+  // the "Clear highlight" button cancels the timer immediately.
+  const fadeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleHighlight = useCallback((id: string | null) => {
+    if (fadeRef.current) { clearTimeout(fadeRef.current); fadeRef.current = null; }
+    onHighlight?.(id);
+    if (id) {
+      fadeRef.current = setTimeout(() => { onHighlight?.(null); }, 4000);
+    }
+  }, [onHighlight]);
+
   const active = towerState.members.filter(m => m.active && !m.isGhost);
 
   // Mechanism / empty state
@@ -760,7 +772,7 @@ export default function MathTab({ towerState, solverResult, onHighlight, highlig
         </span>
         <span className="ml-auto">Click a card to animate it</span>
         {highlightedMathId && (
-          <button className="text-xs text-primary underline" onClick={() => onHighlight?.(null)}>
+          <button className="text-xs text-primary underline" onClick={() => handleHighlight(null)}>
             Clear highlight
           </button>
         )}
@@ -777,8 +789,8 @@ export default function MathTab({ towerState, solverResult, onHighlight, highlig
               active={activeEq === 'pythag'} />
           }
           liveValues={[
-            <span key="x">x = <FTerm memberId={mainDiag?.id ?? null} onHighlight={onHighlight} highlighted={isHighlighted(mainDiag?.id ?? null)}>{f2(diagDx)} m (horizontal run)</FTerm></span>,
-            <span key="y">y = <FTerm memberId={mainDiag?.id ?? null} onHighlight={onHighlight} highlighted={isHighlighted(mainDiag?.id ?? null)}>{f2(diagDy)} m (vertical rise)</FTerm></span>,
+            <span key="x">x = <FTerm memberId={mainDiag?.id ?? null} onHighlight={handleHighlight} highlighted={isHighlighted(mainDiag?.id ?? null)}>{f2(diagDx)} m (horizontal run)</FTerm></span>,
+            <span key="y">y = <FTerm memberId={mainDiag?.id ?? null} onHighlight={handleHighlight} highlighted={isHighlighted(mainDiag?.id ?? null)}>{f2(diagDy)} m (vertical rise)</FTerm></span>,
             `c = √(${f2(diagDx)}² + ${f2(diagDy)}²) = ${f2(diagL)} m`,
           ]}
           derivation={[
@@ -797,11 +809,11 @@ export default function MathTab({ towerState, solverResult, onHighlight, highlig
             <AnimatedForceDecomp
               Fx={FdFx} Fy={FdFy} Fd={Fd} dx={diagDx} dy={diagDy} L={diagL}
               active={activeEq === 'force'}
-              onHighlightFd={mainDiag ? () => onHighlight?.(mainDiag.id) : undefined}
+              onHighlightFd={mainDiag ? () => handleHighlight(mainDiag.id) : undefined}
             />
           }
           liveValues={[
-            <span key="fd">Fd = <FTerm memberId={mainDiag?.id ?? null} onHighlight={onHighlight} highlighted={isHighlighted(mainDiag?.id ?? null)}>{kN(Fd)} ({diagResult?.isTension ? 'tension' : 'compression'})</FTerm></span>,
+            <span key="fd">Fd = <FTerm memberId={mainDiag?.id ?? null} onHighlight={handleHighlight} highlighted={isHighlighted(mainDiag?.id ?? null)}>{kN(Fd)} ({diagResult?.isTension ? 'tension' : 'compression'})</FTerm></span>,
             `Fx = ${kN(Fd)} × ${f2(diagDx)} / ${f2(diagL)} = ${kN(FdFx)}`,
             `Fy = ${kN(Fd)} × ${f2(diagDy)} / ${f2(diagL)} = ${kN(FdFy)}`,
           ]}
@@ -821,7 +833,7 @@ export default function MathTab({ towerState, solverResult, onHighlight, highlig
           formula="σ = F / A"
           diagram={<StressDiagram isTension={wR?.isTension ?? true} />}
           liveValues={[
-            <span key="f">F = <FTerm memberId={wM?.id ?? null} onHighlight={onHighlight} highlighted={isHighlighted(wM?.id ?? null)}>{kN(stressForce)}</FTerm></span>,
+            <span key="f">F = <FTerm memberId={wM?.id ?? null} onHighlight={handleHighlight} highlighted={isHighlighted(wM?.id ?? null)}>{kN(stressForce)}</FTerm></span>,
             `A = ${cm2(stressArea)} = ${stressArea.toFixed(4)} m²`,
             `σ = ${kN(stressForce)} / ${cm2(stressArea)} = ${MPa(stressPa)}`,
           ]}
@@ -841,7 +853,7 @@ export default function MathTab({ towerState, solverResult, onHighlight, highlig
           liveValues={[
             `E = ${(bE / 1e9).toFixed(1)} GPa (material stiffness)`,
             `I = ${(bI * 1e8).toFixed(2)} cm⁴ (cross-section)`,
-            <span key="l">L = <FTerm memberId={bM?.id ?? null} onHighlight={onHighlight} highlighted={isHighlighted(bM?.id ?? null)}>{f2(bL)} m</FTerm></span>,
+            <span key="l">L = <FTerm memberId={bM?.id ?? null} onHighlight={handleHighlight} highlighted={isHighlighted(bM?.id ?? null)}>{f2(bL)} m</FTerm></span>,
             `Pcr = π² × ${(bE / 1e9).toFixed(0)}GPa × ${(bI * 1e8).toFixed(2)}cm⁴ / ${f2(bL)}² = ${kN(Pcr)}`,
           ]}
           derivation={[

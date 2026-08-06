@@ -1340,6 +1340,141 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     );
   }
 
+  // ── Math-highlight overlay — node markers, dimension box, force arrows ──────
+
+  function renderMathHighlightOverlay() {
+    if (!highlightedMathId) return null;
+    const member = state.members.find(m => m.id === highlightedMathId && m.active && !m.isGhost);
+    if (!member) return null;
+    const nA = state.nodes.find(n => n.id === member.nodeAId);
+    const nB = state.nodes.find(n => n.id === member.nodeBId);
+    if (!nA || !nB) return null;
+
+    const pA = getNodeSVGPos(nA);
+    const pB = getNodeSVGPos(nB);
+    const svgLen = Math.hypot(pB.x - pA.x, pB.y - pA.y);
+    if (svgLen < 2) return null;
+
+    // Physical geometry (model space)
+    const mdx = Math.abs(nB.pos.x - nA.pos.x);
+    const mdy = Math.abs(nB.pos.y - nA.pos.y);
+    const L = memberLengthM(nA, nB);
+    const angleDeg = Math.abs(Math.atan2(nB.pos.y - nA.pos.y, nB.pos.x - nA.pos.x) * 180 / Math.PI);
+
+    // SVG unit vector along member
+    const unitX = (pB.x - pA.x) / svgLen;
+    const unitY = (pB.y - pA.y) / svgLen;
+
+    // Solver result
+    const mr = solverResult?.members?.[member.id];
+    const axialForce = mr?.axialForce ?? 0;
+    const isTension = mr?.isTension ?? true;
+    const hasForce = mr != null && Math.abs(axialForce) > 1;
+    const forceColor = isTension ? '#16a34a' : '#dc2626';
+
+    // Perpendicular direction — prefer pointing screen-upward (negative SVG y)
+    const perpX = -unitY;
+    const perpY =  unitX;
+    const perpSign = perpY <= 0 ? 1 : -1;
+    const boxW = 106; const boxH = hasForce ? 74 : 58;
+    const midX = (pA.x + pB.x) / 2;
+    const midY = (pA.y + pB.y) / 2;
+    let bx = midX + perpSign * perpX * 62;
+    let by = midY + perpSign * perpY * 62;
+    // Clamp annotation box to canvas bounds
+    bx = Math.max(boxW / 2 + 6, Math.min(CANVAS_W - boxW / 2 - 6, bx));
+    by = Math.max(boxH / 2 + 6, Math.min(CANVAS_H - boxH / 2 - 6, by));
+
+    const LH = 13; // line height inside box
+    const connEndY = by + (by < midY ? boxH / 2 : -boxH / 2);
+
+    // Force arrow geometry
+    const arrowLen = 32;
+    const nodeGap = 14;
+    // Tension: arrows point outward from each endpoint
+    // Compression: arrows point inward toward each endpoint
+    const aArrowSx = pA.x + (isTension ? -unitX * nodeGap : -unitX * (nodeGap + arrowLen));
+    const aArrowSy = pA.y + (isTension ? -unitY * nodeGap : -unitY * (nodeGap + arrowLen));
+    const aArrowEx = pA.x + (isTension ? -unitX * (nodeGap + arrowLen) : -unitX * nodeGap);
+    const aArrowEy = pA.y + (isTension ? -unitY * (nodeGap + arrowLen) : -unitY * nodeGap);
+    const bArrowSx = pB.x + (isTension ?  unitX * nodeGap : unitX * (nodeGap + arrowLen));
+    const bArrowSy = pB.y + (isTension ?  unitY * nodeGap : unitY * (nodeGap + arrowLen));
+    const bArrowEx = pB.x + (isTension ?  unitX * (nodeGap + arrowLen) : unitX * nodeGap);
+    const bArrowEy = pB.y + (isTension ?  unitY * (nodeGap + arrowLen) : unitY * nodeGap);
+
+    return (
+      <g style={{ pointerEvents: 'none' }}>
+        {/* Arrow markers for force arrows */}
+        <defs>
+          <marker id="math-arr-t" markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto">
+            <polygon points="0 0, 7 3, 0 6" fill="#16a34a" />
+          </marker>
+          <marker id="math-arr-c" markerWidth="7" markerHeight="6" refX="6" refY="3" orient="auto">
+            <polygon points="0 0, 7 3, 0 6" fill="#dc2626" />
+          </marker>
+        </defs>
+
+        {/* Node A — pulsing ring + filled dot */}
+        <circle cx={pA.x} cy={pA.y} r={12} fill="none"
+          stroke="#06b6d4" strokeWidth={3} className="math-node-pulse" />
+        <circle cx={pA.x} cy={pA.y} r={5} fill="#06b6d4" opacity={0.85} />
+
+        {/* Node B — pulsing ring + filled dot (delayed) */}
+        <circle cx={pB.x} cy={pB.y} r={12} fill="none"
+          stroke="#06b6d4" strokeWidth={3} className="math-node-pulse"
+          style={{ animationDelay: '0.18s' }} />
+        <circle cx={pB.x} cy={pB.y} r={5} fill="#06b6d4" opacity={0.85} />
+
+        {/* Connector line from member midpoint to annotation box */}
+        <line x1={midX} y1={midY} x2={bx} y2={connEndY}
+          stroke="#06b6d4" strokeWidth={1} strokeDasharray="3 2" opacity={0.45} />
+
+        {/* Annotation box */}
+        <rect x={bx - boxW / 2} y={by - boxH / 2} width={boxW} height={boxH}
+          fill="white" opacity={0.94} rx={6}
+          stroke="#06b6d4" strokeWidth={1.5}
+          className="math-dim-appear" />
+        <text x={bx} y={by - boxH / 2 + LH}
+          textAnchor="middle" fontSize={9} fill="#0891b2"
+          fontFamily="monospace" fontWeight="bold">
+          dx = {mdx.toFixed(2)} m
+        </text>
+        <text x={bx} y={by - boxH / 2 + LH * 2}
+          textAnchor="middle" fontSize={9} fill="#0891b2" fontFamily="monospace">
+          dy = {mdy.toFixed(2)} m
+        </text>
+        <text x={bx} y={by - boxH / 2 + LH * 3}
+          textAnchor="middle" fontSize={10} fill="#0e7490"
+          fontFamily="monospace" fontWeight="bold">
+          L = {L.toFixed(2)} m
+        </text>
+        <text x={bx} y={by - boxH / 2 + LH * 4}
+          textAnchor="middle" fontSize={9} fill="#374151" fontFamily="monospace">
+          θ = {angleDeg.toFixed(1)}°
+        </text>
+        {hasForce && (
+          <text x={bx} y={by - boxH / 2 + LH * 5}
+            textAnchor="middle" fontSize={9}
+            fill={forceColor} fontFamily="monospace" fontWeight="bold">
+            {isTension ? 'T' : 'C'} {(Math.abs(axialForce) / 1000).toFixed(1)} kN
+          </text>
+        )}
+
+        {/* Force arrows (one at each endpoint) */}
+        {hasForce && (
+          <>
+            <line x1={aArrowSx} y1={aArrowSy} x2={aArrowEx} y2={aArrowEy}
+              stroke={forceColor} strokeWidth={2.5}
+              markerEnd={isTension ? 'url(#math-arr-t)' : 'url(#math-arr-c)'} />
+            <line x1={bArrowSx} y1={bArrowSy} x2={bArrowEx} y2={bArrowEy}
+              stroke={forceColor} strokeWidth={2.5}
+              markerEnd={isTension ? 'url(#math-arr-t)' : 'url(#math-arr-c)'} />
+          </>
+        )}
+      </g>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-4">
       {/* Toolbar */}
@@ -1580,6 +1715,9 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
 
               {/* Engineering X-Ray overlays */}
               {xRayMode && renderXRayOverlays()}
+
+              {/* Math-highlight overlays — node markers, dimension box, force arrows */}
+              {renderMathHighlightOverlay()}
             </g>
 
             {/* Arrow head marker (outside transform so it's not scaled) */}
