@@ -282,6 +282,61 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
   }
 }
 
+// ─── Dynamic actor scaling ────────────────────────────────────────────────────
+
+/**
+ * Build a scaled actor list for the solver.
+ *
+ * For most actors: magnitude → actor.magnitude * ramp.
+ *
+ * For actors with time-varying modulation:
+ *   • wind-roof (pulsed=1): sinusoidal oscillation at params.gustFreq Hz.
+ *   • wolf (gusting=1):     half-rectified oscillation at params.gustFreq Hz,
+ *                            so the force never fully drops to zero.
+ *   • lightning (randomTarget=1): targetMemberIndex cycles through members
+ *                            at ~0.5 Hz using simTime, within [0, activeMemberCount).
+ *
+ * This is the single source of truth for scaled actor magnitudes; call it in
+ * the solver loop and everywhere live loads are displayed.
+ *
+ * @param actors           Raw actor list (unscaled magnitudes, user-set).
+ * @param ramp             Current simulation ramp [0, 1].
+ * @param simTime          Elapsed simulation time in seconds.
+ * @param activeMemberCount  Number of active non-ghost members (for lightning targeting).
+ */
+export function buildScaledActors(
+  actors: LoadActorState[],
+  ramp: number,
+  simTime: number,
+  activeMemberCount = 0,
+): LoadActorState[] {
+  return actors.map(a => {
+    const baseMag = a.magnitude * ramp;
+
+    // Pulsed roof gust — full sinusoidal oscillation between 0 and magnitude.
+    if (a.kind === 'wind-roof' && a.params?.pulsed === 1) {
+      const hz = (a.params?.gustFreq as number | undefined) ?? 1.5;
+      const pulse = Math.abs(Math.sin(simTime * hz * Math.PI));
+      return { ...a, magnitude: baseMag * pulse };
+    }
+
+    // Gusting wolf — half-rectified envelope (never drops below 50% magnitude).
+    if (a.kind === 'wolf' && a.params?.gusting === 1) {
+      const hz = (a.params?.gustFreq as number | undefined) ?? 1.0;
+      const pulse = 0.5 + 0.5 * Math.abs(Math.sin(simTime * hz * Math.PI));
+      return { ...a, magnitude: baseMag * pulse };
+    }
+
+    // Lightning with random target — cycles the targeted member index at ~0.5 Hz.
+    if (a.kind === 'lightning' && a.params?.randomTarget === 1 && activeMemberCount > 0) {
+      const idx = Math.floor(simTime * 0.5) % activeMemberCount;
+      return { ...a, magnitude: baseMag, params: { ...a.params, targetMemberIndex: idx } };
+    }
+
+    return { ...a, magnitude: baseMag };
+  });
+}
+
 // ─── State mutation ───────────────────────────────────────────────────────────
 
 /**

@@ -21,7 +21,7 @@ import ForceArrow from './ForceArrow';
 import { getState } from '@/lib/stateStore';
 import { modelToSVG, CANVAS_W, CANVAS_H, GROUND_SVG_Y } from '@/lib/engines/trussHelpers';
 import {
-  applyLoadActors, computeActorLoads, findFailurePoint,
+  applyLoadActors, computeActorLoads, findFailurePoint, buildScaledActors,
 } from '@/lib/engines/loadActors';
 import { solve } from '@/lib/engines/trussEngine';
 import type {
@@ -1199,6 +1199,19 @@ function ActorControlPanel({
               ))}
             </div>
           </div>
+          {/* Gust frequency — only shown in Gusting mode; directly affects solver magnitude oscillation */}
+          {(actor.params?.gusting ?? 0) === 1 && (
+            <div className="flex items-center gap-1">
+              <span className="text-gray-400 w-14 shrink-0">Gust Hz</span>
+              <input type="range" min={0.25} max={3} step={0.25}
+                value={actor.params?.gustFreq ?? 1.0}
+                onChange={e => setParam('gustFreq', Number(e.target.value))}
+                className="flex-1 accent-primary h-1.5" />
+              <span className="text-gray-500 w-10 text-right">
+                {(actor.params?.gustFreq ?? 1.0).toFixed(2)}Hz
+              </span>
+            </div>
+          )}
         </>
       )}
 
@@ -1305,6 +1318,19 @@ function ActorControlPanel({
               ))}
             </div>
           </div>
+          {/* Gust frequency — only shown in Pulsed mode; directly drives solver magnitude oscillation */}
+          {(actor.params?.pulsed ?? 0) === 1 && (
+            <div className="flex items-center gap-1">
+              <span className="text-gray-400 w-14 shrink-0">Pulse Hz</span>
+              <input type="range" min={0.25} max={3} step={0.25}
+                value={actor.params?.gustFreq ?? 1.5}
+                onChange={e => setParam('gustFreq', Number(e.target.value))}
+                className="flex-1 accent-primary h-1.5" />
+              <span className="text-gray-500 w-10 text-right">
+                {(actor.params?.gustFreq ?? 1.5).toFixed(2)}Hz
+              </span>
+            </div>
+          )}
         </>
       )}
 
@@ -1324,16 +1350,35 @@ function ActorControlPanel({
               ))}
             </div>
           </div>
+          {/* Random target: cycles the struck member at ~0.5 Hz via simTime in buildScaledActors */}
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Target</span>
-            <input type="range" min={0} max={Math.max(0, memberCount - 1)} step={1}
-              value={actor.params?.targetMemberIndex ?? 0}
-              onChange={e => setParam('targetMemberIndex', Number(e.target.value))}
-              className="flex-1 accent-primary h-1.5" />
-            <span className="text-gray-500 w-10 text-right">
-              #{Math.round(actor.params?.targetMemberIndex ?? 0) + 1}
-            </span>
+            <div className="flex gap-1">
+              {[0, 1].map(rt => (
+                <button key={rt} onClick={() => setParam('randomTarget', rt)}
+                  className={`px-2 py-0.5 rounded text-xs font-semibold transition ${
+                    (actor.params?.randomTarget ?? 0) === rt ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                  {rt === 0 ? 'Fixed' : 'Random'}
+                </button>
+              ))}
+            </div>
           </div>
+          {/* Manual member index: shown only in Fixed mode */}
+          {(actor.params?.randomTarget ?? 0) === 0 && (
+            <div className="flex items-center gap-1">
+              <span className="text-gray-400 w-14 shrink-0">Member</span>
+              <input type="range" min={0} max={Math.max(0, memberCount - 1)} step={1}
+                value={actor.params?.targetMemberIndex ?? 0}
+                onChange={e => setParam('targetMemberIndex', Number(e.target.value))}
+                className="flex-1 accent-primary h-1.5" />
+              <span className="text-gray-500 w-10 text-right">
+                #{Math.round(actor.params?.targetMemberIndex ?? 0) + 1}
+              </span>
+            </div>
+          )}
+          {(actor.params?.randomTarget ?? 0) === 1 && (
+            <div className="text-[9px] text-blue-600 italic">Cycles through all members automatically</div>
+          )}
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Damage</span>
             <input type="range" min={0.05} max={0.95} step={0.05}
@@ -1539,10 +1584,19 @@ export default function TestTab({ towerState }: TestTabProps) {
   const reducedMotion = getState().preferences.reducedMotion ||
     (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
-  // ── Solve on ramp/actor change ──────────────────────────────────────────────
+  // ── Solve on ramp/actor/simTime change ─────────────────────────────────────
+  // pulseKey includes simTime only when a time-varying actor (pulsed/gusting) is active,
+  // so pulsed physics updates every animation tick without re-solving on every idle tick.
+  const hasDynamicActor = actors.some(a =>
+    (a.active && a.kind === 'wind-roof' && a.params?.pulsed === 1) ||
+    (a.active && a.kind === 'wolf'     && a.params?.gusting === 1) ||
+    (a.active && a.kind === 'lightning' && a.params?.randomTarget === 1),
+  );
+  const pulseKey = hasDynamicActor ? simTime : 0;
+
   useEffect(() => {
     if (!hasStructure) { setLiveResult(null); return; }
-    const scaledActors = actors.map(a => ({ ...a, magnitude: a.magnitude * ramp }));
+    const scaledActors = buildScaledActors(actors, ramp, simTime, activeMembers.length);
     const baseTower = failSeq ? failSeq.cascadeTower : towerState;
     const loaded = applyLoadActors(baseTower, scaledActors);
     const result = solve(loaded);
@@ -1556,7 +1610,8 @@ export default function TestTab({ towerState }: TestTabProps) {
       const maxUtil = Object.values(result.members).reduce((mx, r) => Math.max(mx, r.utilization), 0);
       setPhase(maxUtil >= 0.8 ? 'warning' : 'playing');
     }
-  }, [ramp, actors, towerState, hasStructure, isPlaying, failSeq]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ramp, actors, towerState, hasStructure, isPlaying, failSeq, pulseKey]);
 
   // ── Animation loop ─────────────────────────────────────────────────────────
   useEffect(() => {
@@ -1594,7 +1649,7 @@ export default function TestTab({ towerState }: TestTabProps) {
 
     // Find the first member that has failed
     const baseTower = towerState;
-    const scaledActors = actors.map(a => ({ ...a, magnitude: a.magnitude * ramp }));
+    const scaledActors = buildScaledActors(actors, ramp, simTime, activeMembers.length);
     const loaded = applyLoadActors(baseTower, scaledActors);
     const result = solve(loaded);
 
@@ -1646,7 +1701,7 @@ export default function TestTab({ towerState }: TestTabProps) {
               m.id === prev.activeId ? { ...m, active: false } : m,
             ),
           };
-          const scaledActors = actors.map(a => ({ ...a, magnitude: a.magnitude * ramp }));
+          const scaledActors = buildScaledActors(actors, ramp, simTime, activeMembers.length);
           const loaded = applyLoadActors(cascade, scaledActors);
           const result = solve(loaded);
           return { ...prev, stage: nextStage, cascadeTower: cascade, cascadeResult: result };
@@ -2133,7 +2188,7 @@ export default function TestTab({ towerState }: TestTabProps) {
             {/* Vertical force arrows */}
             {hasStructure && displayResult && !displayResult.isMechanism && (() => {
               const arrows: ReactNode[] = [];
-              const scaledActors = actors.map(a => ({ ...a, magnitude: a.magnitude * ramp }));
+              const scaledActors = buildScaledActors(actors, ramp, simTime, activeMembers.length);
               const allLV = scaledActors.flatMap(a => computeActorLoads(towerState, a));
               towerState.nodes.forEach(node => {
                 const p = modelToSVG(node.pos);

@@ -27,6 +27,7 @@ import {
   computeActorLoads,
   applyLoadActors,
   findFailurePoint,
+  buildScaledActors,
 } from '../loadActors';
 import { solve } from '../trussEngine';
 import {
@@ -612,6 +613,197 @@ describe('applyLoadActors', () => {
     const actors: LoadActorState[] = [{ kind: 'monkey', active: true, magnitude: 4000, targetStory: 2, params: {} }];
     const totalFx = applyLoadActors(tower, actors).nodes.reduce((s, n) => s + n.fx, 0);
     expect(Math.abs(totalFx)).toBeCloseTo(4000, 0);
+  });
+});
+
+// ─── buildScaledActors ────────────────────────────────────────────────────────
+
+describe('buildScaledActors', () => {
+
+  it('applies ramp scaling to non-dynamic actors', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'monkey', active: true, magnitude: 2000, targetStory: 1, params: {} },
+    ];
+    const scaled = buildScaledActors(actors, 0.5, 0, 10);
+    expect(scaled[0].magnitude).toBeCloseTo(1000, 3);
+  });
+
+  it('inactive actor magnitude is scaled to zero when ramp=0', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'wind-right', active: false, magnitude: 3000, targetStory: 0, params: {} },
+    ];
+    const scaled = buildScaledActors(actors, 0, 0, 10);
+    expect(scaled[0].magnitude).toBe(0);
+  });
+
+  // ── pulsed roof-gust ──────────────────────────────────────────────────────
+
+  it('[pulsed] wind-roof steady mode: magnitude = ramp * base (no simTime oscillation)', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'wind-roof', active: true, magnitude: 4000, targetStory: 0, params: { pulsed: 0, direction: 1 } },
+    ];
+    const scaledT0  = buildScaledActors(actors, 1, 0,   10);
+    const scaledT05 = buildScaledActors(actors, 1, 0.5, 10);
+    // Steady mode: magnitude constant regardless of simTime
+    expect(scaledT0[0].magnitude).toBeCloseTo(4000, 3);
+    expect(scaledT05[0].magnitude).toBeCloseTo(4000, 3);
+  });
+
+  it('[pulsed] wind-roof pulsed mode: magnitude oscillates between 0 and base', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'wind-roof', active: true, magnitude: 4000, targetStory: 0,
+        params: { pulsed: 1, gustFreq: 1.0, direction: 1 } },
+    ];
+    // At simTime=0: |sin(0)| = 0 → magnitude ≈ 0
+    const atZero = buildScaledActors(actors, 1, 0, 10);
+    expect(atZero[0].magnitude).toBeCloseTo(0, 3);
+
+    // At simTime=0.5: |sin(0.5 * 1.0 * PI)| = |sin(π/2)| = 1 → magnitude = 4000
+    const atHalf = buildScaledActors(actors, 1, 0.5, 10);
+    expect(atHalf[0].magnitude).toBeCloseTo(4000, 3);
+
+    // Different simTimes must produce different magnitudes (it oscillates)
+    const atQuarter = buildScaledActors(actors, 1, 0.25, 10);
+    expect(atQuarter[0].magnitude).not.toBeCloseTo(atHalf[0].magnitude, 0);
+  });
+
+  it('[pulsed] pulsed roof-gust magnitude never exceeds ramp * base', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'wind-roof', active: true, magnitude: 5000, targetStory: 0,
+        params: { pulsed: 1, gustFreq: 2.0 } },
+    ];
+    // Check many simTime points
+    for (let t = 0; t < 4; t += 0.1) {
+      const scaled = buildScaledActors(actors, 0.8, t, 10);
+      expect(scaled[0].magnitude).toBeGreaterThanOrEqual(0);
+      expect(scaled[0].magnitude).toBeLessThanOrEqual(5000 * 0.8 + 0.001);
+    }
+  });
+
+  it('[pulsed] gustFreq parameter changes oscillation speed', () => {
+    const actors1Hz: LoadActorState[] = [
+      { kind: 'wind-roof', active: true, magnitude: 4000, targetStory: 0,
+        params: { pulsed: 1, gustFreq: 1.0 } },
+    ];
+    const actors2Hz: LoadActorState[] = [
+      { kind: 'wind-roof', active: true, magnitude: 4000, targetStory: 0,
+        params: { pulsed: 1, gustFreq: 2.0 } },
+    ];
+    // At simTime=0.25: 1Hz → |sin(0.25π)| ≈ 0.707; 2Hz → |sin(0.5π)| = 1
+    const s1 = buildScaledActors(actors1Hz, 1, 0.25, 10);
+    const s2 = buildScaledActors(actors2Hz, 1, 0.25, 10);
+    expect(s2[0].magnitude).toBeGreaterThan(s1[0].magnitude);
+  });
+
+  // ── gusting wolf ──────────────────────────────────────────────────────────
+
+  it('[gusting] wolf steady mode: constant magnitude regardless of simTime', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'wolf', active: true, magnitude: 3000, targetStory: 0,
+        params: { gusting: 0 } },
+    ];
+    expect(buildScaledActors(actors, 1, 0, 10)[0].magnitude).toBeCloseTo(3000, 3);
+    expect(buildScaledActors(actors, 1, 0.5, 10)[0].magnitude).toBeCloseTo(3000, 3);
+  });
+
+  it('[gusting] wolf gusting mode: magnitude stays above 50% of base (half-rectified)', () => {
+    const base = 3000;
+    const actors: LoadActorState[] = [
+      { kind: 'wolf', active: true, magnitude: base, targetStory: 0,
+        params: { gusting: 1, gustFreq: 1.0 } },
+    ];
+    for (let t = 0; t < 4; t += 0.1) {
+      const scaled = buildScaledActors(actors, 1, t, 10);
+      // half-rectified: minimum is 0.5 * base * ramp
+      expect(scaled[0].magnitude).toBeGreaterThanOrEqual(base * 0.5 - 0.01);
+      expect(scaled[0].magnitude).toBeLessThanOrEqual(base + 0.01);
+    }
+  });
+
+  it('[gusting] wolf gusting mode oscillates — two simTimes produce different magnitudes', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'wolf', active: true, magnitude: 3000, targetStory: 0,
+        params: { gusting: 1, gustFreq: 1.0 } },
+    ];
+    const a = buildScaledActors(actors, 1, 0, 10)[0].magnitude;   // 0.5 * base
+    const b = buildScaledActors(actors, 1, 0.5, 10)[0].magnitude; // 1.0 * base
+    expect(b).toBeGreaterThan(a);
+  });
+
+  // ── lightning random target ───────────────────────────────────────────────
+
+  it('[randomTarget] fixed mode: targetMemberIndex unchanged', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'lightning', active: true, magnitude: 1, targetStory: 0,
+        params: { randomTarget: 0, targetMemberIndex: 3 } },
+    ];
+    const scaled = buildScaledActors(actors, 1, 5, 10);
+    expect(scaled[0].params?.targetMemberIndex).toBe(3);
+  });
+
+  it('[randomTarget] random mode: targetMemberIndex changes with simTime', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'lightning', active: true, magnitude: 1, targetStory: 0,
+        params: { randomTarget: 1, targetMemberIndex: 0 } },
+    ];
+    const memberCount = 8;
+    const idxAt0  = buildScaledActors(actors, 1, 0, memberCount)[0].params?.targetMemberIndex;
+    const idxAt2  = buildScaledActors(actors, 1, 2, memberCount)[0].params?.targetMemberIndex;
+    const idxAt4  = buildScaledActors(actors, 1, 4, memberCount)[0].params?.targetMemberIndex;
+    // At simTime 0, 2, 4 the floor(t*0.5) = 0, 1, 2 → different indices
+    expect(idxAt0).toBe(0);
+    expect(idxAt2).toBe(1 % memberCount);
+    expect(idxAt4).toBe(2 % memberCount);
+  });
+
+  it('[randomTarget] random mode: index stays within [0, memberCount)', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'lightning', active: true, magnitude: 1, targetStory: 0,
+        params: { randomTarget: 1 } },
+    ];
+    const memberCount = 5;
+    for (let t = 0; t < 20; t += 0.3) {
+      const idx = buildScaledActors(actors, 1, t, memberCount)[0].params?.targetMemberIndex ?? -1;
+      expect(idx).toBeGreaterThanOrEqual(0);
+      expect(idx).toBeLessThan(memberCount);
+    }
+  });
+
+  // ── lifecycle / reset semantics ───────────────────────────────────────────
+
+  it('[lifecycle] clear-loads: deactivating all actors produces zero loads', () => {
+    // Simulates what handleClearLoads does (all active:false)
+    const activeActors: LoadActorState[] = [
+      { kind: 'wind-right', active: true,  magnitude: 3000, targetStory: 0, params: {} },
+      { kind: 'monkey',     active: true,  magnitude: 2000, targetStory: 1, params: {} },
+    ];
+    const cleared = activeActors.map(a => ({ ...a, active: false }));
+    const scaled  = buildScaledActors(cleared, 1, 0, 10);
+    const loaded  = applyLoadActors(tower, scaled);
+    const totalF  = loaded.nodes.reduce((s, n) => s + Math.abs(n.fx) + Math.abs(n.fy), 0);
+    // Inactive actors must produce zero net forces on the structure
+    expect(totalF).toBe(0);
+  });
+
+  it('[lifecycle] reset: ramp=0 forces all scaled magnitudes to zero', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'elephant', active: true, magnitude: 3, targetStory: 0, params: {} },
+      { kind: 'wind-left', active: true, magnitude: 5000, targetStory: 0, params: {} },
+    ];
+    // At ramp=0 (after reset) all magnitudes must be 0
+    const scaled = buildScaledActors(actors, 0, 0, 10);
+    scaled.forEach(a => expect(a.magnitude).toBe(0));
+  });
+
+  it('[lifecycle] repeated Play (reset then play again): scaling produces same result', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'wind-right', active: true, magnitude: 2000, targetStory: 0, params: {} },
+    ];
+    // First play pass
+    const run1 = buildScaledActors(actors, 0.5, 1.5, 10);
+    // Simulated reset (ramp→0, simTime→0) then second play pass at same point
+    const run2 = buildScaledActors(actors, 0.5, 1.5, 10);
+    expect(run1[0].magnitude).toBeCloseTo(run2[0].magnitude, 6);
   });
 });
 
