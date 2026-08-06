@@ -232,12 +232,16 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
       const massPreset = actor.params?.massPreset ?? 1; // 0=small(25kN), 1=medium(50kN), 2=large(100kN)
       const presetWeights = [25_000, 50_000, 100_000];
       const weightN = presetWeights[Math.max(0, Math.min(2, Math.round(massPreset)))] ?? 50_000;
-      const targetY = actor.params?.floor !== undefined ? actor.params.floor : undefined;
+      // Normalize sentinel: floor < 0 (e.g. -1 = "Roof") means use roof nodes
+      const rawElephantFloor = actor.params?.floor;
+      const targetY = (rawElephantFloor !== undefined && rawElephantFloor >= 0) ? rawElephantFloor : undefined;
       return computeElephantLoads(state, Math.max(1, Math.round(actor.magnitude)), weightN, targetY);
     }
 
     case 'banana': {
-      const targetY = actor.params?.floor !== undefined ? actor.params.floor : undefined;
+      // Normalize sentinel: floor < 0 (e.g. -1 = "Roof") means use roof nodes
+      const rawFloor = actor.params?.floor;
+      const targetY = (rawFloor !== undefined && rawFloor >= 0) ? rawFloor : undefined;
       return computeBananaLoads(state, Math.max(1, Math.round(actor.magnitude)), targetY);
     }
 

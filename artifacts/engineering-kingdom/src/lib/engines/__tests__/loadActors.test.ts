@@ -237,6 +237,53 @@ describe('computeElephantLoads', () => {
     const floorIds = computeElephantLoads(tower, 2, 50_000, 2).map(lv => lv.nodeId);
     expect(floorIds.every(id => !roofIds.includes(id))).toBe(true);
   });
+
+  // Sentinel: floor = -1 must map to roof, not a nonsense near-ground node
+  it('[spec-3] params.floor = -1 sentinel targets ROOF nodes (not near-ground)', () => {
+    const actorRoof: LoadActorState = {
+      kind: 'elephant', active: true, magnitude: 2, targetStory: 0,
+      params: { massPreset: 1, floor: -1 }, // -1 = "Roof" sentinel used by TestTab
+    };
+    const actorDefault: LoadActorState = {
+      kind: 'elephant', active: true, magnitude: 2, targetStory: 0,
+      params: { massPreset: 1 }, // no floor = roof by default
+    };
+    const loadedSentinel = applyLoadActors(tower, [actorRoof]);
+    const loadedDefault  = applyLoadActors(tower, [actorDefault]);
+    // Both should produce identical node loads (sentinel treated same as omitted floor)
+    const fyBySentinel = loadedSentinel.nodes.map(n => n.fy).join(',');
+    const fyByDefault  = loadedDefault.nodes.map(n => n.fy).join(',');
+    expect(fyBySentinel).toBe(fyByDefault);
+  });
+
+  it('[spec-3] banana params.floor = -1 sentinel targets ROOF nodes', () => {
+    const actorRoof: LoadActorState = {
+      kind: 'banana', active: true, magnitude: 4, targetStory: 0,
+      params: { floor: -1 },
+    };
+    const actorDefault: LoadActorState = {
+      kind: 'banana', active: true, magnitude: 4, targetStory: 0,
+      params: {},
+    };
+    const fyBySentinel = applyLoadActors(tower, [actorRoof]).nodes.map(n => n.fy).join(',');
+    const fyByDefault  = applyLoadActors(tower, [actorDefault]).nodes.map(n => n.fy).join(',');
+    expect(fyBySentinel).toBe(fyByDefault);
+  });
+
+  it('[spec-3] UI default actor (no params.floor) produces roof-targeted elephant load', () => {
+    // This is the integration assertion the spec requires: default state → roof
+    const actor: LoadActorState = {
+      kind: 'elephant', active: true, magnitude: 2, targetStory: 0, params: {},
+    };
+    const loaded = applyLoadActors(tower, [actor]);
+    const maxY = Math.max(...tower.nodes.map(n => n.pos.y));
+    const loadedNodeIds = loaded.nodes.filter(n => n.fy < -100).map(n => n.id);
+    const allAtRoof = loadedNodeIds.every(id => {
+      const node = tower.nodes.find(n => n.id === id)!;
+      return Math.abs(node.pos.y - maxY) < 0.1;
+    });
+    expect(allAtRoof).toBe(true);
+  });
 });
 
 // ─── 4. computeBananaLoads ────────────────────────────────────────────────────
