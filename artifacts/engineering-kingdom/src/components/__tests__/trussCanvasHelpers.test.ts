@@ -5,6 +5,7 @@ import {
   memberLengthM, braceAngleDeg, isBraceValid,
   memberCostCalc, totalCost,
   detectUnstableStories,
+  amplifiedModelPos,
   GRID_PX, CANVAS_W, CANVAS_H, GROUND_SVG_Y, ORIGIN_SVG_X,
 } from '@/lib/engines/trussHelpers';
 import type { TowerNode, TowerState, TowerMember } from '@/lib/engines/towerModel';
@@ -239,5 +240,42 @@ describe('detectUnstableStories', () => {
   it('no columns → no unstable stories reported', () => {
     const state = createDefaultTowerState();
     expect(detectUnstableStories(state).size).toBe(0);
+  });
+});
+
+// ─── amplifiedModelPos ────────────────────────────────────────────────────────
+
+describe('amplifiedModelPos', () => {
+  it('returns undeformed pos when disp is undefined', () => {
+    const pos = { x: 1, y: 2 };
+    expect(amplifiedModelPos(pos, undefined, 300)).toEqual({ x: 1, y: 2 });
+  });
+
+  it('returns undeformed pos when ampFactor is 0', () => {
+    const pos = { x: 1, y: 2 };
+    const disp = { x: 0.01, y: 0.005 };
+    expect(amplifiedModelPos(pos, disp, 0)).toEqual({ x: 1, y: 2 });
+  });
+
+  it('applies amplification correctly in both axes', () => {
+    const pos = { x: 0, y: 1 };
+    const disp = { x: 0.001, y: 0.002 };
+    const result = amplifiedModelPos(pos, disp, 300);
+    expect(result.x).toBeCloseTo(0 + 0.001 * 300, 8);
+    expect(result.y).toBeCloseTo(1 + 0.002 * 300, 8);
+  });
+
+  it('does not mutate the original modelPos object', () => {
+    const pos = { x: 0, y: 0 };
+    amplifiedModelPos(pos, { x: 0.01, y: 0.02 }, 100);
+    expect(pos).toEqual({ x: 0, y: 0 });
+  });
+
+  it('negative displacements move the pos in the correct direction', () => {
+    const pos = { x: 2, y: 3 };
+    const disp = { x: -0.005, y: -0.003 };
+    const result = amplifiedModelPos(pos, disp, 200);
+    expect(result.x).toBeCloseTo(2 - 0.005 * 200, 8);
+    expect(result.y).toBeCloseTo(3 - 0.003 * 200, 8);
   });
 });

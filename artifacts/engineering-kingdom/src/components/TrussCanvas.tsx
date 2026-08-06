@@ -22,7 +22,7 @@ import {
   GRID_X_MIN, GRID_X_MAX, GRID_Y_MIN, GRID_Y_MAX,
   modelToSVG, svgToModel, snapToGrid, clientToSVGGrid, posEq,
   memberLengthM, braceAngleDeg, isBraceValid, memberCostCalc, totalCost,
-  detectUnstableStories,
+  detectUnstableStories, amplifiedModelPos,
 } from '@/lib/engines/trussHelpers';
 import { solve, applyWindLoad } from '@/lib/engines/trussEngine';
 
@@ -190,6 +190,13 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
   const justPlacedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Hover state — drives the candy-hover halo
   const [hoveredMemberId, setHoveredMemberId] = useState<string | null>(null);
+
+  // ── Deformation display ───────────────────────────────────────────────────
+  // Visual amplification factor for nodal displacements. 0 = off (undeformed).
+  // Physics values are NEVER mutated — this only scales the SVG rendering.
+  const DEFORM_AMP_OPTIONS = [0, 50, 200, 500, 2000] as const;
+  const [deformAmp, setDeformAmp] = useState<number>(500);
+
   const [appState] = useAppState();
   const activeDoll = appState.dolls[appState.activeDollIndex] ?? appState.dolls[0];
   const soundEnabled = appState.preferences.soundEnabled;
@@ -835,13 +842,29 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     return dots;
   }
 
+  /**
+   * Returns the SVG position of a node, optionally offset by the solver's nodal
+   * displacement scaled by the current visual amplification factor.
+   * Ghost/preview nodes always return the undeformed grid position.
+   * Physics values are NEVER mutated — amplification is display-only.
+   */
+  function getNodeSVGPos(node: TowerNode, ghost = false): { x: number; y: number } {
+    if (ghost || !solverResult || solverResult.isMechanism || deformAmp <= 0) {
+      return modelToSVG(node.pos);
+    }
+    const disp = solverResult.displacements[node.id];
+    const displaced = amplifiedModelPos(node.pos, disp, deformAmp);
+    return modelToSVG(displaced);
+  }
+
   function renderMember(m: TowerMember, isSelected: boolean, isGhostPreview = false) {
     const nA = state.nodes.find(n => n.id === m.nodeAId);
     const nB = state.nodes.find(n => n.id === m.nodeBId);
     if (!nA || !nB) return null;
-    const pA = modelToSVG(nA.pos);
-    const pB = modelToSVG(nB.pos);
+    // Ghost/preview members use undeformed coordinates so drag UX is unaffected
     const isGhost = m.isGhost || isGhostPreview;
+    const pA = getNodeSVGPos(nA, isGhost);
+    const pB = getNodeSVGPos(nB, isGhost);
     const isMathHighlighted = !isGhost && highlightedMathId === m.id;
     const isJustPlaced = !isGhost && m.id === justPlacedId;
 
@@ -1077,7 +1100,8 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     return state.nodes
       .filter(n => n.isJoint)
       .map(n => {
-        const { x, y } = modelToSVG(n.pos);
+        // Use displaced position so joints follow their deformed location
+        const { x, y } = getNodeSVGPos(n);
         // Squish joints when the solver has active loads (visible feedback that they're working)
         const isLoaded = solverResult !== null && !solverResult.isMechanism;
         return (
@@ -1192,6 +1216,21 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
         <Button size="sm" variant="outline" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↪ Redo</Button>
         <Button size="sm" variant="outline" onClick={towerHook.reset}>🗑 Clear All</Button>
         <Button size="sm" variant="outline" onClick={() => setView({ panX: 0, panY: 0, scale: 1 })} title="Reset zoom and pan">⌂ View</Button>
+        {/* Deformation amplification selector */}
+        <div className="flex items-center gap-1" title="Visual amplification of true nodal displacements (physics unchanged)">
+          <span className="text-xs text-muted-foreground">🔬</span>
+          <select
+            value={deformAmp}
+            onChange={e => setDeformAmp(Number(e.target.value))}
+            className="text-xs border rounded px-1 py-0.5 bg-background font-mono h-7 cursor-pointer"
+            title="Deformation display amplification (visual only — does not change physics)"
+            aria-label="Deformation amplification"
+          >
+            {DEFORM_AMP_OPTIONS.map(v => (
+              <option key={v} value={v}>{v === 0 ? 'Deform off' : `${v}× amp`}</option>
+            ))}
+          </select>
+        </div>
         {/* Wind load slider */}
         <div className="flex items-center gap-2 ml-auto">
           <span className="text-xs text-muted-foreground">🌬 Wind:</span>
@@ -1213,6 +1252,23 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
             data-testid="canvas-sf"
           >
             SF {solverResult.isMechanism ? '💀 MECH' : solverResult.safetyFactor.toFixed(2)}
+          </Badge>
+        )}
+        {/* Deformation HUD — shows true max displacement and the visual amplification in use */}
+        {solverResult && !solverResult.isMechanism && deformAmp > 0 && solverResult.maxDisplacement > 1e-12 && (
+          <Badge
+            variant="secondary"
+            className="font-mono text-xs bg-blue-50 text-blue-700 border border-blue-200"
+            title={`True max nodal displacement: ${(solverResult.maxDisplacement * 1000).toFixed(4)} mm — displayed at ${deformAmp}× amplification`}
+            data-testid="canvas-deform-hud"
+          >
+            {(() => {
+              const d = solverResult.maxDisplacement;
+              const label = d < 0.0001
+                ? `${(d * 1e6).toFixed(1)} μm`
+                : `${(d * 1000).toFixed(2)} mm`;
+              return `⬡ Δ ${label} · ${deformAmp}×`;
+            })()}
           </Badge>
         )}
         <div className="flex items-center gap-2">
