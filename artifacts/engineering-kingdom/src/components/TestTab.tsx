@@ -503,18 +503,19 @@ function BananaStack({ actor, state, ramp, isCollapsed, reducedMotion }: {
         const row = Math.floor(i / cols);
         const bx = p.x + (col - (cols - 1) / 2) * cellW;
         const by = p.y - 18 - row * cellH;
-        // On collapse: scatter each bunch with a deterministic offset + rotation
-        const scatterX = isCollapsed ? (((i * 37 + 13) % 80) - 40) : 0;
-        const scatterY = isCollapsed ? -(((i * 23 + 7)  % 60)) : 0;
-        const scatterR = isCollapsed ? ((i * 53) % 360) : 0;
-        const scatterStyle = isCollapsed && !reducedMotion
-          ? { transform: `translate(${scatterX}px,${scatterY}px) rotate(${scatterR}deg)`,
-              transformOrigin: `${bx}px ${by}px` } : {};
+        // On collapse: scatter each bunch via CSS vars so animation starts from zero
+        const scatterX = (((i * 37 + 13) % 80) - 40);
+        const scatterY = -(((i * 23 + 7)  % 60));
+        const scatterR = ((i * 53) % 360);
         const tClass = isCollapsed && !reducedMotion ? 'banana-tumble' : undefined;
-        const delay = `${i * 0.06}s`;
+        const delay   = `${i * 0.06}s`;
+        // CSS vars drive the keyframe destination; do NOT apply inline transform (that would teleport)
+        const animStyle: React.CSSProperties = isCollapsed && !reducedMotion
+          ? { '--bx': `${scatterX}px`, '--by': `${scatterY}px`, '--br': `${scatterR}deg`,
+              animationDelay: delay } as React.CSSProperties
+          : {};
         return (
-          <g key={i} className={tClass}
-            style={{ ...scatterStyle, animationDelay: delay }}>
+          <g key={i} className={tClass} style={animStyle}>
             <SvgBananaBunch cx={bx} cy={by} idx={i} reducedMotion={reducedMotion} />
           </g>
         );
@@ -636,9 +637,10 @@ function ElephantEntry({ actor, state, ramp, simTime, simPhase, reducedMotion }:
         const elWalkT = walkT + i * (Math.PI / 3);
         const slideCls = (isSafe && !reducedMotion) ? 'elephant-cushion-slide' : undefined;
         return (
-          <g key={`el-${i}-${visible}`} className={slideCls}
-            transform={`translate(${ex},${ey})`}>
-            <SvgElephant walkT={elWalkT} isNew={i === visible - 1} reducedMotion={reducedMotion} />
+          <g key={`el-${i}-${visible}`} className={slideCls}>
+            <g transform={`translate(${ex},${ey})`}>
+              <SvgElephant walkT={elWalkT} isNew={i === visible - 1} reducedMotion={reducedMotion} />
+            </g>
           </g>
         );
       })}
@@ -960,9 +962,12 @@ function SvgMonkeyBody({ phase, simPhase, simTime, ramp, isCollapsed, reducedMot
   const celebCls = isCelebrating ? 'monkey-celebrate' : undefined;
   const tumbleCls = isCollapsed && !reducedMotion ? 'monkey-tumble' : undefined;
 
+  // Outer <g> carries the CSS animation class (no SVG transform so CSS doesn't conflict).
+  // Inner <g> carries the bob translation — these must live on separate elements.
   return (
-    <g className={tumbleCls ?? celebCls} transform={`translate(0,${-bob})`}
-       style={{ transformBox: 'fill-box', transformOrigin: '0px 0px' }}>
+    <g className={tumbleCls ?? celebCls}
+       style={{ transformBox: 'fill-box', transformOrigin: 'center center' }}>
+    <g transform={`translate(0,${-bob})`}>
       {/* Tail (behind body) */}
       <path d="M 8 -7 Q 22 -14 20 -28"
         fill="none" stroke="#7B4F2A" strokeWidth={3} strokeLinecap="round" />
@@ -1021,6 +1026,7 @@ function SvgMonkeyBody({ phase, simPhase, simTime, ramp, isCollapsed, reducedMot
           {(pushExtend * 100).toFixed(0)}%💪
         </text>
       )}
+    </g>
     </g>
   );
 }
