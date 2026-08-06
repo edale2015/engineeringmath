@@ -2168,30 +2168,94 @@ export default function TestTab({ towerState }: TestTabProps) {
   // doll's shelter/balance animation reflects the recorded frame, not the live actor config.
   const hasLightning  = replayDisplayActors.some(a => a.kind === 'lightning'  && a.active);
   const hasEarthquake = replayDisplayActors.some(a => a.kind === 'earthquake' && a.active);
+  const hasMonkey     = replayDisplayActors.some(a => a.kind === 'monkey'     && a.active);
+  const hasWolf       = replayDisplayActors.some(a => a.kind === 'wolf'       && a.active);
+  const hasElephant   = replayDisplayActors.some(a => a.kind === 'elephant'   && a.active);
+
   let dollPose: DollPose = 'standing';
-  if      (hasLightning)                                        dollPose = 'sheltering-lightning';
-  else if (hasEarthquake && effectiveRamp > 0.05)               dollPose = 'balancing-earthquake';
-  else if (failSeq?.outcome === 'collapsed' && !replayMode)     dollPose = 'laughing-collapse';
-  else if (failSeq?.outcome === 'damaged_stable' && !replayMode) dollPose = 'surprised';
-  else if (effectivePhase === 'failed')                         dollPose = 'surprised';
-  else if (effectivePhase === 'safe' && effectiveRamp >= 1)     dollPose = 'celebrating';
-  else if (effectivePhase === 'warning' || maxUtil >= 0.8)      dollPose = 'warning';
-  else if ((isPlaying || replayMode) && effectiveRamp < 0.4)   dollPose = 'inspecting';
-  else if (isPlaying || replayMode)                             dollPose = 'calculating';
+  if      (hasLightning)                                          dollPose = 'sheltering-lightning';
+  else if (hasEarthquake && effectiveRamp > 0.05)                 dollPose = 'balancing-earthquake';
+  else if (failSeq?.outcome === 'collapsed' && !replayMode)       dollPose = 'laughing-collapse';
+  else if (failSeq?.outcome === 'damaged_stable' && !replayMode)  dollPose = 'surprised';
+  else if (effectivePhase === 'failed')                           dollPose = 'surprised';
+  else if (effectivePhase === 'safe' && effectiveRamp >= 1)       dollPose = 'celebrating';
+  // Per-actor reactions — evaluated BEFORE the generic warning so they take priority
+  else if (hasMonkey && effectiveRamp >= 0.4 && maxUtil >= 0.8)   dollPose = 'warning';     // monkey pushing hard, tower straining
+  else if (hasMonkey && effectiveRamp >= 0.4)                     dollPose = 'celebrating'; // cheering while monkey pushes
+  else if (hasMonkey && effectiveRamp >= 0.15)                    dollPose = 'inspecting';  // watching monkey approach
+  else if (hasWolf && effectiveRamp >= 0.15)                      dollPose = 'surprised';   // recoils from wolf gust
+  else if (hasElephant && effectiveRamp >= 0.2)                   dollPose = 'surprised';   // recoils from elephant weight
+  else if (effectivePhase === 'warning' || maxUtil >= 0.8)        dollPose = 'warning';
+  else if ((isPlaying || replayMode) && effectiveRamp < 0.4)      dollPose = 'inspecting';
+  else if (isPlaying || replayMode)                               dollPose = 'calculating';
 
   // Doll speech bubble text — uses effectivePhase/effectiveRamp in replay mode
   const dollSpeech: string | null = (() => {
-    if (!replayMode && failSeq?.outcome === 'collapsed')   return '😂 Ha ha!';
+    if (!replayMode && failSeq?.outcome === 'collapsed')      return '😂 Ha ha!';
     if (!replayMode && failSeq?.outcome === 'damaged_stable') return '😮 Close one!';
-    if (effectivePhase === 'failed')                       return '😮 Oh no!';
-    if (effectivePhase === 'safe')                         return '🏆 Amazing!';
-    if (effectivePhase === 'warning')                      return '⚠️ Careful!';
-    if (hasLightning)                                      return '⚡ Duck!';
-    if (hasEarthquake && effectiveRamp > 0.05)             return '🌊 Hold on!';
-    if ((isPlaying || replayMode) && effectiveRamp < 0.45) return '🔍 Testing...';
-    if (isPlaying || replayMode)                           return '🧮 The maths!';
-    if (!replayDisplayActors.some(a => a.active))          return '🔧 Add a test!';
+    if (effectivePhase === 'failed')                          return '😮 Oh no!';
+    if (effectivePhase === 'safe')                            return '🏆 Amazing!';
+    if (effectivePhase === 'warning')                         return '⚠️ Careful!';
+    if (hasLightning)                                         return '⚡ Duck!';
+    if (hasEarthquake && effectiveRamp > 0.05)                return '🌊 Hold on!';
+    // Per-actor reactions
+    if (hasMonkey && effectiveRamp >= 0.4 && maxUtil >= 0.8)  return '🐒 Too strong!';
+    if (hasMonkey && effectiveRamp >= 0.4)                    return '🐒 Go tower!';
+    if (hasMonkey && effectiveRamp >= 0.15)                   return '🐒 Here it comes!';
+    if (hasWolf && effectiveRamp >= 0.5)                      return '🐺 Whoooosh!';
+    if (hasWolf && effectiveRamp >= 0.15)                     return '🐺 The wind!';
+    if (hasElephant && effectiveRamp >= 0.3)                  return '🐘 So heavy!';
+    if (hasElephant && effectiveRamp >= 0.1)                  return '🐘 They\'re climbing!';
+    if ((isPlaying || replayMode) && effectiveRamp < 0.45)   return '🔍 Testing...';
+    if (isPlaying || replayMode)                              return '🧮 The maths!';
+    if (!replayDisplayActors.some(a => a.active))             return '🔧 Add a test!';
     return null;
+  })();
+
+  // Actor-aware Candy Queen narrative — maps (primaryActor, effectivePhase) → story text.
+  // Suppressed in replay mode (the recorded narrative already played) and when no actor is active.
+  const queenNarrative: string | null = (() => {
+    if (replayMode) return null;
+    const primary = actors.find(a => a.active);
+    if (!primary) return null;
+    const k = primary.kind;
+    if (effectivePhase === 'failed' || failSeq?.outcome === 'collapsed') {
+      if (k === 'monkey')    return '👑 Queen: The monkey knocked it over! Reinforce those braces!';
+      if (k === 'wolf')      return '👑 Queen: The wolf blew it down! Add more diagonal members!';
+      if (k === 'elephant')  return '👑 Queen: Too heavy! Build a wider, stronger base!';
+      if (k === 'earthquake') return '👑 Queen: The quake toppled it — triangles are your friend!';
+      if (k === 'lightning') return '👑 Queen: Lightning got it! Reinforce the highest members!';
+      return '👑 Queen: It collapsed! Find the weakest member and fix it!';
+    }
+    if (effectivePhase === 'safe' && effectiveRamp >= 1) {
+      if (k === 'monkey')    return '👑 Queen: The monkey failed — your tower wins! 🎉';
+      if (k === 'wolf')      return "👑 Queen: Even the Big Bad Wolf couldn't huff it down! 🐺";
+      if (k === 'elephant')  return '👑 Queen: Elephants on a candy tower — and it held! 🐘';
+      if (k === 'earthquake') return '👑 Queen: Survived the earthquake! That\'s real engineering!';
+      if (k === 'lightning') return '👑 Queen: Not even lightning could beat this tower! ⚡';
+      return '👑 Queen: Survived everything! You\'re a true Candy Engineer! 🏆';
+    }
+    if (effectivePhase === 'warning' || maxUtil >= 0.8) {
+      if (k === 'monkey')    return '👑 Queen: The monkey is pushing HARD — something might snap!';
+      if (k === 'wolf')      return '👑 Queen: The wolf is huffing and puffing — brace yourselves!';
+      if (k === 'elephant')  return '👑 Queen: The elephants are too heavy — a member may give way!';
+      return '👑 Queen: High stress! The tower is close to its limit!';
+    }
+    if (isPlaying && effectiveRamp > 0) {
+      if (k === 'monkey')    return '👑 Queen: The monkey is approaching! Will the tower hold?';
+      if (k === 'wolf')      return '👑 Queen: The wolf starts to huff! Watch the force arrows!';
+      if (k === 'elephant')  return '👑 Queen: Elephants are climbing on! Check the column stress!';
+      if (k === 'earthquake') return '👑 Queen: Tremors detected — watch how the tower sways!';
+      if (k === 'lightning') return '👑 Queen: Storm clouds gathering — the bolt is coming!';
+      return '👑 Queen: Load is ramping up — watch those stress colors!';
+    }
+    // Idle — actor selected but not playing
+    if (k === 'monkey')    return '👑 Queen: A giant monkey will push the tower — build strong diagonals!';
+    if (k === 'wolf')      return '👑 Queen: The Big Bad Wolf will huff! Lateral bracing is key!';
+    if (k === 'elephant')  return '👑 Queen: Elephants will climb on — widen the base foundations!';
+    if (k === 'earthquake') return '👑 Queen: An earthquake is coming — triangulate everything!';
+    if (k === 'lightning') return '👑 Queen: Lightning warning! Strengthen the tallest members!';
+    return '👑 Queen: Press Play to start the test!';
   })();
 
   // Phase banner — uses effectivePhase/effectiveRamp so replay frames show the
@@ -2475,6 +2539,15 @@ export default function TestTab({ towerState }: TestTabProps) {
         </div>
       )}
 
+      {/* ── Candy Queen narrative — actor + phase aware story text ── */}
+      {queenNarrative && (
+        <div className="flex items-start gap-2 px-3 py-1.5 rounded-lg border border-yellow-200 bg-yellow-50 text-xs text-yellow-900"
+          data-testid="queen-narrative">
+          <span className="text-base leading-none shrink-0">👑</span>
+          <span className="italic leading-snug">{queenNarrative.replace(/^👑 Queen: /, '')}</span>
+        </div>
+      )}
+
       {/* ── Failure report card ── */}
       {(showFailureCard || failureResult) && (
         <FailureReportCard result={displayResult} state={towerState}
@@ -2615,11 +2688,12 @@ export default function TestTab({ towerState }: TestTabProps) {
                       {/* Base member */}
                       <line x1={svgA.x} y1={svgA.y} x2={svgB.x} y2={svgB.y}
                         stroke={baseColor} strokeWidth={strokeW} strokeLinecap="round" opacity={0.4} />
-                      {/* Load path glow */}
+                      {/* Load path glow — animated dash travels from load to ground */}
                       {Math.abs(mr?.axialForce ?? 0) > 10 && (
                         <line x1={svgA.x} y1={svgA.y} x2={svgB.x} y2={svgB.y}
                           stroke={hue} strokeWidth={strokeW * 1.5 * opacity + 1} strokeLinecap="round"
-                          opacity={opacity} filter="url(#glow)" />
+                          opacity={opacity} filter="url(#glow)"
+                          strokeDasharray="8 4" className="load-path-travel" />
                       )}
                     </g>
                   );
