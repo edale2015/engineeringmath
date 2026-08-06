@@ -145,6 +145,7 @@ function utilizationColor(util: number | undefined, matColor: string): string {
 interface TrussCanvasProps {
   towerHook: UseTowerStateReturn;
   /** Called whenever the solver produces a new result (or null when the structure is empty/cleared). */
+
   onSolverResult?: (result: SolverResult | null) => void;
   /** Member id highlighted from MathTab formula click; renders a teal glow ring. */
   highlightedMathId?: string | null;
@@ -1166,3 +1167,4 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     </div>
   );
 }
+

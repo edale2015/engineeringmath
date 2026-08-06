@@ -16,6 +16,7 @@ import { useLearningLens } from '@/lib/hooks/useLearningLens';
 
 interface CalculusTabProps {
   towerState: TowerState;
+
   solverResult: SolverResult | null;
   /** Shared wind force (N) — from CandyTower lifted state. */
   windForce?: number;
