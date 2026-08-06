@@ -9,6 +9,8 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import DollAvatar, { type DollPose } from '@/components/DollAvatar';
+import { useAppState } from '@/lib/stateStore';
 import type { UseTowerStateReturn } from '@/lib/hooks/useTowerState';
 import type {
   TowerState, TowerNode, TowerMember, Vec2,
@@ -160,6 +162,30 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
   const [panStart, setPanStart] = useState<{ svgX: number; svgY: number; panX: number; panY: number } | null>(null);
   const [panMoved, setPanMoved] = useState(false);
 
+  // Doll panel — state only; pose computation deferred until after Computed block
+  const DOLL_SIZES = [100, 150, 200, 250] as const;
+  const [dollSize, setDollSize] = useState(100);
+  const [briefPose, setBriefPose] = useState<DollPose | null>(null);
+  const briefTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [appState] = useAppState();
+  const activeDoll = appState.dolls[appState.activeDollIndex] ?? appState.dolls[0];
+
+  function flashBriefPose(pose: DollPose, ms = 1500) {
+    setBriefPose(pose);
+    if (briefTimerRef.current) clearTimeout(briefTimerRef.current);
+    briefTimerRef.current = setTimeout(() => setBriefPose(null), ms);
+  }
+
+  // Cleanup timer on unmount
+  useEffect(() => () => { if (briefTimerRef.current) clearTimeout(briefTimerRef.current); }, []);
+
+  function cycleDollSize() {
+    setDollSize(s => {
+      const idx = DOLL_SIZES.indexOf(s as typeof DOLL_SIZES[number]);
+      return DOLL_SIZES[(idx + 1) % DOLL_SIZES.length];
+    });
+  }
+
   // Computed
   const cost = useMemo(() => totalCost(state), [state]);
   const unstable = useMemo(() => detectUnstableStories(state), [state]);
@@ -180,6 +206,23 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
   useEffect(() => {
     if (onSolverResult) onSolverResult(solverResult);
   }, [solverResult, onSolverResult]);
+
+  // Build-tab doll pose — computed after unstable + solverResult are ready
+  const baseDollPose = useMemo((): DollPose => {
+    if (mode.kind === 'yard-drag')  return 'carrying-beam';
+    if (mode.kind === 'selected')   return 'inspecting';
+    if (errMsg)                     return 'warning';
+    if (unstable.size > 0)          return 'warning';
+    if (solverResult?.isMechanism)  return 'surprised';
+    if (solverResult && !solverResult.isMechanism) {
+      if (solverResult.safetyFactor >= 1.5) return 'celebrating';
+      if (solverResult.safetyFactor < 1)    return 'warning';
+    }
+    return 'standing';
+  }, [mode, errMsg, unstable, solverResult]);
+
+  const currentDollPose: DollPose = briefPose ?? baseDollPose;
+
   const selectedMember = mode.kind === 'selected'
     ? state.members.find(m => m.id === mode.memberId) ?? null
     : null;
@@ -302,6 +345,7 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
       }
     }
     dispatch({ ...s, members: [...s.members, member], supports }, `place-${part.kind}`);
+    flashBriefPose('placing-member');
     setMode({ kind: 'selected', memberId: member.id });
   }
 
@@ -863,6 +907,29 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
             ⌨️ Tab + Enter to place<br />
             🗑 Delete to remove
           </div>
+        </div>
+
+        {/* ── Doll Panel ─────────────────────────────────────────────── */}
+        <div className="shrink-0 flex flex-col items-center gap-2 select-none" data-testid="doll-panel">
+          <DollAvatar
+            doll={activeDoll}
+            size={dollSize}
+            showPose={currentDollPose}
+          />
+          {/* Magnify button cycles 100 → 150 → 200 → 250 → 100 */}
+          <button
+            onClick={cycleDollSize}
+            className="rounded-full border border-gray-200 bg-white hover:bg-gray-100 px-2 py-0.5 text-xs text-gray-500 shadow-sm"
+            title={`Doll size: ${dollSize}px — click to zoom`}
+            data-testid="doll-magnify"
+            aria-label={`Magnify doll (currently ${dollSize}%)`}
+          >
+            🔍 {dollSize}%
+          </button>
+          {/* Pose label for accessibility */}
+          <span className="text-xs text-gray-400 text-center max-w-[6rem] leading-tight">
+            {currentDollPose.replace(/-/g, ' ')}
+          </span>
         </div>
 
         {/* ── SVG Canvas ──────────────────────────────────────────────── */}
