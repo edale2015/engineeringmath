@@ -502,4 +502,100 @@
   .candy-shine {
     animation: candy-shine 0.4s ease-out 0.05s forwards;
   }
+
+  /* ── Sprint 42: Make everything alive ────────────────────────────────── */
+
+  /* Stress pulse — orange-zone members breathe */
+  @keyframes stress-pulse {
+    0%, 100% { opacity: 1;    filter: brightness(1); }
+    50%       { opacity: 0.7;  filter: brightness(1.2); }
+  }
+  .stress-pulse {
+    animation: stress-pulse 0.9s ease-in-out infinite;
+    transform-box: fill-box;
+  }
+
+  /* Member sway — yellow-zone members sway gently */
+  @keyframes member-sway {
+    0%, 100% { transform: skewX(-0.7deg); }
+    50%       { transform: skewX(0.7deg); }
+  }
+  .member-sway {
+    animation: member-sway 2.8s ease-in-out infinite;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  /* Crack shake — red-zone members vibrate before failure */
+  @keyframes member-crack-shake {
+    0%, 100% { transform: translateX(0)      rotate(0deg); }
+    15%       { transform: translateX(-2.5px) rotate(-0.4deg); }
+    35%       { transform: translateX(2.5px)  rotate(0.4deg); }
+    55%       { transform: translateX(-1.5px) rotate(-0.2deg); }
+    75%       { transform: translateX(1.5px)  rotate(0.2deg); }
+    90%       { transform: translateX(-0.8px) rotate(-0.1deg); }
+  }
+  .member-crack-shake {
+    animation: member-crack-shake 0.38s ease-in-out infinite;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  /* Force arrow pulse — arrows breathe to draw the eye */
+  @keyframes force-pulse {
+    0%, 100% { opacity: 0.78; }
+    50%       { opacity: 1;    }
+  }
+  .force-pulse {
+    animation: force-pulse 1.1s ease-in-out infinite;
+  }
+
+  /* Banana combined drop-in + continuous wobble */
+  @keyframes banana-wobble {
+    0%, 100% { transform: rotate(-3deg)   translateY(0); }
+    25%       { transform: rotate(2deg)    translateY(-2px); }
+    50%       { transform: rotate(-1.5deg) translateY(-3px); }
+    75%       { transform: rotate(2.5deg)  translateY(-1px); }
+  }
+  .banana-drop-wobble {
+    animation:
+      banana-drop-in 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) both,
+      banana-wobble  1.9s 0.52s ease-in-out infinite;
+    transform-box: fill-box;
+    transform-origin: center top;
+  }
+
+  /* Marshmallow joint squish — joints compress under load */
+  @keyframes marshmallow-squish {
+    0%, 100% { r: 9;   transform: scaleY(1)    scaleX(1); }
+    50%       { r: 9;   transform: scaleY(0.78) scaleX(1.18); }
+  }
+  .marshmallow-squish {
+    animation: marshmallow-squish 1.3s ease-in-out infinite;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  /* Equation card fade-in entrance */
+  @keyframes eq-fade-in {
+    from { opacity: 0; transform: translateY(10px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .eq-fade-in {
+    animation: eq-fade-in 0.45s ease-out both;
+  }
+
+  /* Load-path travelling glow (dashed line animates toward ground) */
+  @keyframes load-path-travel {
+    from { stroke-dashoffset: 60; }
+    to   { stroke-dashoffset: 0; }
+  }
+  .load-path-travel {
+    animation: load-path-travel 1.2s linear infinite;
+  }
+
+  /* Stress color transition on SVG elements */
+  .stress-transition {
+    transition: stroke 0.5s ease, fill 0.5s ease, opacity 0.4s ease;
+  }
 }

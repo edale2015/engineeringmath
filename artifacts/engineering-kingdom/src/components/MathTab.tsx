@@ -88,20 +88,22 @@ function useAnimProg(active: boolean, durationMs = 1400): number {
 
 // ─── Equation card shell ───────────────────────────────────────────────────────
 function EqCard({
-  id, title, emoji, color, formula, diagram, liveValues, derivation, active, onClick,
+  id, title, emoji, color, formula, diagram, liveValues, derivation, active, onClick, delay = 0,
 }: {
   id: string; title: string; emoji: string; color: string;
   formula: string; diagram: ReactNode;
   liveValues: (string | ReactNode)[]; derivation?: string[];
   active: boolean; onClick: () => void;
+  /** Stagger delay in ms for entrance animation */
+  delay?: number;
 }) {
   const lens = useLearningLens();
   return (
     <div
       data-eq={id}
       onClick={onClick}
-      className={`rounded-xl border-2 cursor-pointer transition-all p-3 ${active ? 'border-primary shadow-lg scale-[1.01]' : 'border-transparent hover:border-muted-foreground/30'}`}
-      style={{ borderLeftWidth: 4, borderLeftColor: color }}
+      className={`rounded-xl border-2 cursor-pointer transition-all p-3 eq-fade-in ${active ? 'border-primary shadow-lg scale-[1.01]' : 'border-transparent hover:border-muted-foreground/30'}`}
+      style={{ borderLeftWidth: 4, borderLeftColor: color, animationDelay: `${delay}ms` }}
     >
       <div className="flex items-center gap-2 mb-2">
         <span className="text-xl">{emoji}</span>
@@ -767,7 +769,7 @@ export default function MathTab({ towerState, solverResult, onHighlight, highlig
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
 
         {/* 1 — Pythagorean theorem */}
-        <EqCard
+        <EqCard delay={0}
           id="pythag" title="Pythagorean Theorem" emoji="📐" color="#3b82f6"
           formula="c² = x² + y²"
           diagram={
@@ -788,7 +790,7 @@ export default function MathTab({ towerState, solverResult, onHighlight, highlig
         />
 
         {/* 2 — Force decomposition */}
-        <EqCard
+        <EqCard delay={65}
           id="force" title="Force Components" emoji="↗️" color="#f97316"
           formula="Fx = Fd · x/c"
           diagram={
@@ -814,7 +816,7 @@ export default function MathTab({ towerState, solverResult, onHighlight, highlig
         />
 
         {/* 3 — Stress */}
-        <EqCard
+        <EqCard delay={130}
           id="stress" title="Stress  σ = F/A" emoji="💪" color="#ef4444"
           formula="σ = F / A"
           diagram={<StressDiagram isTension={wR?.isTension ?? true} />}
@@ -832,7 +834,7 @@ export default function MathTab({ towerState, solverResult, onHighlight, highlig
         />
 
         {/* 4 — Euler buckling */}
-        <EqCard
+        <EqCard delay={195}
           id="buckling" title="Euler Buckling" emoji="🏛️" color="#8b5cf6"
           formula="Pcr = π²EI / L²"
           diagram={<BucklingDiagram hasBuckled={bR?.hasBuckled ?? false} />}
@@ -852,7 +854,7 @@ export default function MathTab({ towerState, solverResult, onHighlight, highlig
         />
 
         {/* 5 — ΣFx = 0 */}
-        <EqCard
+        <EqCard delay={260}
           id="eqFx" title="Equilibrium  ΣFx = 0" emoji="⚖️" color="#06b6d4"
           formula="ΣFx = 0"
           diagram={
@@ -875,7 +877,7 @@ export default function MathTab({ towerState, solverResult, onHighlight, highlig
         />
 
         {/* 6 — ΣFy = 0 */}
-        <EqCard
+        <EqCard delay={325}
           id="eqFy" title="Equilibrium  ΣFy = 0" emoji="⚖️" color="#06b6d4"
           formula="ΣFy = 0"
           diagram={
@@ -898,7 +900,7 @@ export default function MathTab({ towerState, solverResult, onHighlight, highlig
         />
 
         {/* 7 — Overturning moment */}
-        <EqCard
+        <EqCard delay={390}
           id="overturning" title="Overturning Moment" emoji="🌀" color="#f59e0b"
           formula="M_o = F·H"
           diagram={

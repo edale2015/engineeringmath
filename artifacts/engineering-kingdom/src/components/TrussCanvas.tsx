@@ -266,6 +266,17 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     const name = activeDoll.name || 'Your engineer';
     const memberCount = state.members.filter(m => m.active && !m.isGhost).length;
     if (memberCount === 0) return null; // show mission text when canvas is empty
+
+    // Find the most-stressed member to give specific guidance
+    const worstEntry = solverResult
+      ? Object.entries(solverResult.members).sort(([, a], [, b]) => b.utilization - a.utilization)[0]
+      : null;
+    const worstMemberId = worstEntry?.[0];
+    const worstUtil = worstEntry?.[1]?.utilization ?? 0;
+    const worstKind = worstMemberId
+      ? state.members.find(m => m.id === worstMemberId)?.kind ?? 'member'
+      : 'member';
+
     if (currentDollPose === 'laughing-collapse')
       return `${name} says: Ha! Watch out for falling candy! 😂`;
     if (currentDollPose === 'surprised')
@@ -274,6 +285,10 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
       return `${name} says: The Candy Queen will love this! ✨`;
     if (currentDollPose === 'celebrating')
       return `${name} says: Looking strong! Can we do even better? 🌟`;
+    if (currentDollPose === 'warning' && worstUtil >= 1.0)
+      return `${name} says: That ${worstKind} is cracking! ⚠️`;
+    if (currentDollPose === 'warning' && worstUtil >= 0.8)
+      return `${name} says: The ${worstKind} is under stress! ⚠️`;
     if (currentDollPose === 'warning')
       return `${name} says: Careful — this might not hold! ⚠️`;
     if (currentDollPose === 'placing-member' && memberCount === 1)
@@ -830,6 +845,22 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     const isMathHighlighted = !isGhost && highlightedMathId === m.id;
     const isJustPlaced = !isGhost && m.id === justPlacedId;
 
+    // ── Stress system ────────────────────────────────────────────────────
+    const memberResult = !isGhost ? solverResult?.members?.[m.id] : undefined;
+    const util = memberResult?.utilization ?? 0;
+    const stressOverlayColor =
+      util >= 1.0 ? '#E63946' :
+      util >= 0.8 ? '#FF6B35' :
+      util >= 0.5 ? '#FFBE0B' : null;
+    const stressOverlayOpacity =
+      util >= 1.0 ? 0.48 :
+      util >= 0.8 ? 0.32 :
+      util >= 0.5 ? 0.16 : 0;
+    const stressAnimClass =
+      util >= 1.0 ? 'member-crack-shake' :
+      util >= 0.8 ? 'stress-pulse' :
+      util >= 0.5 ? 'member-sway' : undefined;
+
     // Candy-bar half-width: base per kind, scaled by layers
     const BASE_HALF_W: Record<MemberKind, number> = {
       column: 7, beam: 7, 'diagonal-left': 6, 'diagonal-right': 6,
@@ -880,9 +911,45 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
             strokeDasharray="6 4" strokeLinecap="round" opacity={0.5}
             data-type="member" data-id={m.id} />
         ) : (
-          /* Candy-shaped body */
-          <g data-type="member" data-id={m.id}>
+          /* Candy-shaped body + stress overlays */
+          <g data-type="member" data-id={m.id} className={stressAnimClass}>
             {renderCandyBody(pA, pB, m.materialId, halfW)}
+
+            {/* Stress colour overlay — transitions smoothly as utilization rises */}
+            {stressOverlayColor && (
+              <rect
+                x={cx - len / 2} y={cy - halfW}
+                width={len} height={halfW * 2} rx={halfW}
+                transform={`rotate(${angle}, ${cx}, ${cy})`}
+                fill={stressOverlayColor} opacity={stressOverlayOpacity}
+                style={{ transition: 'fill 0.5s ease, opacity 0.5s ease' }}
+                pointerEvents="none"
+              />
+            )}
+
+            {/* Crack / hairline fracture for near-failure members */}
+            {util >= 0.9 && (() => {
+              const perpX = len > 0 ? -(pB.y - pA.y) / len : 0;
+              const perpY = len > 0 ?  (pB.x - pA.x) / len : 1;
+              const axX   = len > 0 ?  (pB.x - pA.x) / len : 0;
+              const axY   = len > 0 ?  (pB.y - pA.y) / len : 0;
+              const spread = halfW * 1.35;
+              const zag    = 5; // px zigzag offset along member axis
+              return (
+                <polyline
+                  points={[
+                    `${cx - perpX * spread - axX * zag},${cy - perpY * spread - axY * zag}`,
+                    `${cx + axX * zag * 0.4},${cy + axY * zag * 0.4}`,
+                    `${cx + perpX * spread + axX * zag},${cy + perpY * spread + axY * zag}`,
+                  ].join(' ')}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.92)"
+                  strokeWidth={util >= 1.0 ? 2.5 : 1.5}
+                  strokeLinecap="round"
+                  pointerEvents="none"
+                />
+              );
+            })()}
           </g>
         )}
         {/* Endpoint drag handles (only when selected and not ghost) */}
@@ -1011,9 +1078,12 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
       .filter(n => n.isJoint)
       .map(n => {
         const { x, y } = modelToSVG(n.pos);
+        // Squish joints when the solver has active loads (visible feedback that they're working)
+        const isLoaded = solverResult !== null && !solverResult.isMechanism;
         return (
           <g key={`joint-${n.id}`} style={{ pointerEvents: 'none' }}>
-            <circle cx={x} cy={y} r={9} fill="#FFF5E4" stroke="#FF9F1C" strokeWidth={2.5} />
+            <circle cx={x} cy={y} r={9} fill="#FFF5E4" stroke="#FF9F1C" strokeWidth={2.5}
+              className={isLoaded ? 'marshmallow-squish' : undefined} />
             <text x={x} y={y + 1} textAnchor="middle" fontSize={8} fill="#FF9F1C" dy="0.35em">🍡</text>
           </g>
         );

@@ -356,7 +356,8 @@ function SvgBanana({ angle = 0 }: { angle?: number }) {
 function SvgBananaBunch({ cx, cy, idx, reducedMotion }: {
   cx: number; cy: number; idx: number; reducedMotion: boolean;
 }) {
-  const cls = !reducedMotion ? 'banana-drop-in' : undefined;
+  // Chain: drop-in → continuous wobble (banana-drop-wobble CSS class)
+  const cls = !reducedMotion ? 'banana-drop-wobble' : undefined;
   const delay = `${Math.min(idx * 0.13, 0.65)}s`;
   return (
     <g className={cls} style={{ animationDelay: delay, transformOrigin: `${cx}px ${cy}px` }}>
@@ -1781,7 +1782,8 @@ export default function TestTab({ towerState }: TestTabProps) {
                   <g key={m.id} style={{ cursor: clickable ? 'pointer' : 'default' }}
                     onClick={clickable ? () => setSelectedMemberId(m.id) : undefined}>
                     <line x1={svgA.x} y1={svgA.y} x2={svgB.x} y2={svgB.y}
-                      stroke={stroke} strokeWidth={strokeW} strokeLinecap="round" opacity={opacity} />
+                      stroke={stroke} strokeWidth={strokeW} strokeLinecap="round" opacity={opacity}
+                      style={{ transition: 'stroke 0.45s ease, opacity 0.4s ease' }} />
 
                     {/* Highlight selected member */}
                     {selectedMemberId === m.id && stressVision && (
@@ -1837,7 +1839,7 @@ export default function TestTab({ towerState }: TestTabProps) {
                       magnitude={Math.min(35, Math.abs(fy) / 2000)}
                       angle={fy < 0 ? 90 : 270}
                       label={`${(Math.abs(fy) / 1000).toFixed(1)}kN`}
-                      color="#7c3aed" scale={1} />,
+                      color="#7c3aed" scale={1} pulse />,
                   );
                 }
               });

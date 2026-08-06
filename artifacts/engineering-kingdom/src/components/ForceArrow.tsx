@@ -6,6 +6,8 @@ interface ForceArrowProps {
   label?: string;
   color?: string;
   scale?: number;
+  /** When true the arrow pulses to draw the child's eye */
+  pulse?: boolean;
 }
 
 export default function ForceArrow({
@@ -16,6 +18,7 @@ export default function ForceArrow({
   label,
   color = '#FF6B35',
   scale = 1,
+  pulse = false,
 }: ForceArrowProps) {
   const length = magnitude * scale;
   const angleRad = (angle * Math.PI) / 180;
@@ -34,7 +37,7 @@ export default function ForceArrow({
   const arrow2Y = endY + arrowSize * Math.sin(arrowAngle2);
 
   return (
-    <g className="force-arrow" data-testid={`force-arrow-${label || 'unlabeled'}`}>
+    <g className={`force-arrow${pulse ? ' force-pulse' : ''}`} data-testid={`force-arrow-${label || 'unlabeled'}`}>
       {/* Arrow shaft */}
       <line
         x1={x}
