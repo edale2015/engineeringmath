@@ -31,11 +31,17 @@ export default function CandyTower() {
   const [highlightedMathId, setHighlightedMathId] = useState<string | null>(null);
 
   /**
-   * Eagerly compute the solver result whenever the tower state changes.
-   * This ensures Math / Example / Calculus / Optimize tabs always have a
-   * result even when the Build tab (and TrussCanvas) is not mounted.
-   * TrussCanvas.onSolverResult will call setSolverResult again with the
-   * exact wind-slider value, which is fine — the last write wins.
+   * Shared wind force — lifted from TrussCanvas so every tab uses the same value.
+   * Default 2 kN; slider lives in TrussCanvas but the value lives here.
+   */
+  const [windForce, setWindForce] = useState(2000); // N
+
+  /**
+   * Eagerly compute the solver result whenever the tower state or wind force changes.
+   * This ensures Math / Example / Calculus / Optimize tabs always have a result
+   * even when the Build tab (and TrussCanvas) is not mounted.
+   * TrussCanvas.onSolverResult will call setSolverResult again with the same
+   * windForce value — the last write wins (idempotent).
    */
   useEffect(() => {
     const activeMembers = state.members.filter(m => m.active && !m.isGhost);
@@ -43,9 +49,13 @@ export default function CandyTower() {
       setSolverResult(null);
       return;
     }
-    const withWind = applyWindLoad(state, 2000); // default 2 kN wind
-    setSolverResult(solve(withWind));
-  }, [state]);
+    try {
+      const withWind = applyWindLoad(state, windForce);
+      setSolverResult(solve(withWind));
+    } catch {
+      setSolverResult(null);
+    }
+  }, [state, windForce]);
 
   // Accepts null so that clearing all members resets SF to 0 in the header
   const handleSolverResult = useCallback((r: SolverResult | null) => {
@@ -61,8 +71,7 @@ export default function CandyTower() {
 
   /**
    * Doll pose logic:
-   *   - mechanism or SF < 1    → wave (alarmed, arms up saying "something's wrong")
-   *   - loaded (test running)  → inspect (looking closely)
+   *   - mechanism or SF < 1    → wave (alarmed)
    *   - SF ≥ 1.5               → celebrate (arms raised, tower is great!)
    *   - SF ≥ 1.0               → idle
    *   - nothing built          → idle
@@ -86,6 +95,8 @@ export default function CandyTower() {
           towerHook={towerHook}
           onSolverResult={handleSolverResult}
           highlightedMathId={highlightedMathId}
+          windForce={windForce}
+          setWindForce={setWindForce}
         />
       }
       testTab={<TestTab towerState={state} />}
@@ -95,11 +106,31 @@ export default function CandyTower() {
           solverResult={solverResult}
           onHighlight={setHighlightedMathId}
           highlightedMathId={highlightedMathId}
+          windForce={windForce}
         />
       }
-      workedExampleTab={<WorkedExampleTab towerState={state} solverResult={solverResult} />}
-      calculusTab={<CalculusTab towerState={state} solverResult={solverResult} />}
-      optimizeTab={<OptimizeTab towerState={state} solverResult={solverResult} />}
+      workedExampleTab={
+        <WorkedExampleTab
+          towerState={state}
+          solverResult={solverResult}
+          windForce={windForce}
+        />
+      }
+      calculusTab={
+        <CalculusTab
+          towerState={state}
+          solverResult={solverResult}
+          windForce={windForce}
+        />
+      }
+      optimizeTab={
+        <OptimizeTab
+          towerState={state}
+          solverResult={solverResult}
+          towerHook={towerHook}
+          windForce={windForce}
+        />
+      }
     />
   );
 }

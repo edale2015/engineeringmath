@@ -1,23 +1,32 @@
 /**
  * OptimizeTab.tsx — Greedy cost optimizer with beat-the-computer challenge.
  *
- * Never replaces the child's design.
- * Shows a diff between computer result and child's design.
- * Cancelable via a cancel token.
+ * Never replaces the child's design without explicit Apply.
+ * Shows side-by-side mini tower sketches: current vs computer-optimized.
+ * Five action buttons: Apply, Reject, Copy as New Design, Try to Beat It, Cancel Search.
  */
 
 import { useState, useCallback } from 'react';
 import type { TowerState, SolverResult } from '@/lib/engines/towerModel';
-import { runOptimizer, makeCancelToken, type OptimizerResult, type CancelToken } from '@/lib/engines/optimizerEngine';
+import {
+  runOptimizer, makeCancelToken, type OptimizerResult, type CancelToken,
+} from '@/lib/engines/optimizerEngine';
+import { modelToSVG, CANVAS_W, CANVAS_H, GROUND_SVG_Y, memberLengthM } from '@/lib/engines/trussHelpers';
 import { useLearningLens } from '@/lib/hooks/useLearningLens';
+import type { UseTowerStateReturn } from '@/lib/hooks/useTowerState';
 
 interface OptimizeTabProps {
   towerState: TowerState;
   solverResult: SolverResult | null;
+  /** Tower hook — needed for the Apply button to mutate the design. */
+  towerHook?: UseTowerStateReturn;
+  /** Shared wind force (N). */
+  windForce?: number;
 }
 
 const f2 = (n: number) => n.toFixed(2);
 
+// ─── Metric tile ──────────────────────────────────────────────────────────────
 function MetricTile({ label, value, sub, color }: { label: string; value: string; sub?: string; color?: string }) {
   return (
     <div className="p-3 bg-muted rounded-lg text-center">
@@ -28,8 +37,9 @@ function MetricTile({ label, value, sub, color }: { label: string; value: string
   );
 }
 
-function ChangeRow({ kind, action, from, to, saved }: {
-  kind: string; action: string; from: number; to: number; saved: number;
+// ─── Change row ───────────────────────────────────────────────────────────────
+function ChangeRow({ kind, action, from, to, saved, reason }: {
+  kind: string; action: string; from: number; to: number; saved: number; reason: string;
 }) {
   const icon = action === 'removed' ? '❌' : action === 'thinned' ? '✂️' : '✅';
   const bg   = action === 'removed' ? 'bg-red-50' : action === 'thinned' ? 'bg-yellow-50' : 'bg-green-50/60';
@@ -49,12 +59,115 @@ function ChangeRow({ kind, action, from, to, saved }: {
   );
 }
 
-export default function OptimizeTab({ towerState, solverResult }: OptimizeTabProps) {
+// ─── Mini tower sketch SVG ────────────────────────────────────────────────────
+/**
+ * Compact SVG of the tower, optionally highlighting changed members.
+ * changedIds: map of memberId → 'removed' | 'thinned' | 'kept'
+ */
+function TowerSketch({
+  towerState,
+  changedIds,
+  label,
+}: {
+  towerState: TowerState;
+  changedIds?: Map<string, 'removed' | 'thinned' | 'kept'>;
+  label: string;
+}) {
+  const scale = 0.22;
+  const w = CANVAS_W * scale;
+  const h = CANVAS_H * scale;
+  const active = towerState.members.filter(m => m.active && !m.isGhost);
+
+  return (
+    <div className="flex flex-col items-center gap-1">
+      <div className="text-xs font-semibold text-muted-foreground">{label}</div>
+      <svg
+        viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
+        width={w}
+        height={h}
+        style={{ display: 'block', background: '#fdf6e3', borderRadius: 8, border: '1.5px solid #e5d9b6' }}
+      >
+        {/* Ground */}
+        <rect x={0} y={GROUND_SVG_Y} width={CANVAS_W} height={CANVAS_H - GROUND_SVG_Y} fill="#d4c49a" />
+
+        {/* Supports */}
+        {towerState.supports.map(sp => {
+          const n = towerState.nodes.find(nd => nd.id === sp.nodeId);
+          if (!n) return null;
+          const { x, y } = modelToSVG(n.pos);
+          return (
+            <polygon key={sp.id}
+              points={`${x},${y} ${x - 10},${y + 16} ${x + 10},${y + 16}`}
+              fill="#8b7355" stroke="#5a4a2a" strokeWidth={1.5}
+            />
+          );
+        })}
+
+        {/* Active members */}
+        {active.map(m => {
+          const nA = towerState.nodes.find(n => n.id === m.nodeAId);
+          const nB = towerState.nodes.find(n => n.id === m.nodeBId);
+          if (!nA || !nB) return null;
+          const a = modelToSVG(nA.pos);
+          const b = modelToSVG(nB.pos);
+
+          let stroke = '#94a3b8'; // default grey
+          let dashArray: string | undefined;
+          let opacity = 1;
+
+          if (changedIds) {
+            const action = changedIds.get(m.id);
+            if (action === 'removed') {
+              stroke = '#ef4444'; dashArray = '12 6'; opacity = 0.5;
+            } else if (action === 'thinned') {
+              stroke = '#f59e0b';
+            } else if (action === 'kept') {
+              stroke = '#22c55e';
+            } else {
+              // Member appears in original but not in optimizer output (implicitly removed)
+              stroke = '#ef4444'; dashArray = '12 6'; opacity = 0.4;
+            }
+          } else {
+            // Current design — show utilization color
+            stroke = '#6366f1';
+          }
+
+          return (
+            <line key={m.id}
+              x1={a.x} y1={a.y} x2={b.x} y2={b.y}
+              stroke={stroke}
+              strokeWidth={6 + (m.layers - 1) * 2}
+              strokeDasharray={dashArray}
+              strokeLinecap="round"
+              opacity={opacity}
+            />
+          );
+        })}
+      </svg>
+
+      {/* Legend for optimized sketch */}
+      {changedIds && (
+        <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground justify-center">
+          <span><span className="text-green-600 font-bold">■</span> kept</span>
+          <span><span className="text-yellow-500 font-bold">■</span> thinned</span>
+          <span><span className="text-red-500 font-bold">─ ─</span> removed</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Main component ───────────────────────────────────────────────────────────
+export default function OptimizeTab({ towerState, solverResult, towerHook, windForce = 2000 }: OptimizeTabProps) {
   const lens = useLearningLens();
   const [targetSF, setTargetSF] = useState(1.5);
   const [result, setResult] = useState<OptimizerResult | null>(null);
   const [running, setRunning] = useState(false);
   const [cancelRef] = useState<{ token: CancelToken | null }>({ token: null });
+  const [rejected, setRejected] = useState(false);
+  const [applied, setApplied] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [beatMode, setBeatMode] = useState(false);
 
   const childSF = solverResult?.isMechanism ? 0 : (solverResult?.safetyFactor ?? 0);
   const childCost = solverResult?.totalCost ?? 0;
@@ -65,8 +178,11 @@ export default function OptimizeTab({ towerState, solverResult }: OptimizeTabPro
     cancelRef.token = token;
     setRunning(true);
     setResult(null);
+    setRejected(false);
+    setApplied(false);
+    setCopied(false);
+    setBeatMode(false);
 
-    // Run in a setTimeout so the UI can update first
     setTimeout(() => {
       const r = runOptimizer(towerState, { targetSF, cancel: token });
       setResult(r);
@@ -78,6 +194,39 @@ export default function OptimizeTab({ towerState, solverResult }: OptimizeTabPro
   const handleCancel = useCallback(() => {
     if (cancelRef.token) cancelRef.token.cancelled = true;
   }, [cancelRef]);
+
+  const handleApply = useCallback(() => {
+    if (!result || !towerHook) return;
+    towerHook.dispatch(result.optimizedState, 'optimize-apply');
+    setApplied(true);
+    setResult(null);
+  }, [result, towerHook]);
+
+  const handleReject = useCallback(() => {
+    setRejected(true);
+    setResult(null);
+  }, []);
+
+  const handleCopy = useCallback(() => {
+    if (!result) return;
+    try {
+      const key = `candy-tower-design-copy-${Date.now()}`;
+      localStorage.setItem(key, JSON.stringify(result.optimizedState));
+      setCopied(true);
+    } catch {
+      setCopied(true); // silent fail
+    }
+  }, [result]);
+
+  const handleTryToBeat = useCallback(() => {
+    setBeatMode(true);
+    setResult(null);
+  }, []);
+
+  // Build changedIds map for the optimized sketch
+  const changedIds = result
+    ? new Map(result.changes.map(c => [c.memberId, c.action as 'removed' | 'thinned' | 'kept']))
+    : undefined;
 
   // Guard states
   if (!solverResult) {
@@ -108,6 +257,30 @@ export default function OptimizeTab({ towerState, solverResult }: OptimizeTabPro
 
   return (
     <div className="space-y-4">
+      {/* Feedback banners */}
+      {applied && (
+        <div className="p-3 bg-green-50 border border-green-300 rounded-lg text-sm text-green-800 font-medium">
+          ✅ Computer's optimized design applied! Your tower has been updated.
+          Check the Build tab to see the changes.
+        </div>
+      )}
+      {rejected && (
+        <div className="p-3 bg-muted rounded-lg text-sm text-muted-foreground">
+          Optimization rejected — your original design is untouched. Run again when ready.
+        </div>
+      )}
+      {copied && (
+        <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-800">
+          📋 Optimized design saved as a copy in your browser. Your current design is unchanged.
+        </div>
+      )}
+      {beatMode && (
+        <div className="p-3 bg-yellow-50 border border-yellow-300 rounded-lg text-sm text-yellow-800">
+          🎯 Challenge mode! Go to the <strong>Build tab</strong> and try to design a tower that costs less
+          than the computer's result while keeping SF ≥ {f2(targetSF)}. Your original design is safe!
+        </div>
+      )}
+
       {/* Your current design */}
       <div>
         <h3 className="font-bold text-sm text-muted-foreground uppercase tracking-wide mb-2">Your Design</h3>
@@ -174,12 +347,38 @@ export default function OptimizeTab({ towerState, solverResult }: OptimizeTabPro
             </div>
           ) : (
             <div className="space-y-3">
-              {/* Computer's result headline */}
+              {/* Side-by-side tower sketches */}
+              <div>
+                <h4 className="font-bold text-sm text-muted-foreground uppercase tracking-wide mb-2">
+                  Design comparison
+                </h4>
+                <div className="flex justify-around items-start gap-4 p-4 bg-muted/30 rounded-xl border">
+                  <TowerSketch
+                    towerState={towerState}
+                    label="Your design"
+                  />
+                  <div className="flex flex-col items-center justify-center gap-1 text-muted-foreground self-center">
+                    <span className="text-2xl">vs</span>
+                    {result.savings > 0 && (
+                      <span className="text-xs font-semibold text-green-700">
+                        −${result.savings.toFixed(0)} saved
+                      </span>
+                    )}
+                  </div>
+                  <TowerSketch
+                    towerState={result.optimizedState}
+                    changedIds={changedIds}
+                    label="Computer's design"
+                  />
+                </div>
+              </div>
+
+              {/* Computer's headline */}
               <div className={`p-4 rounded-xl border-2 space-y-2 ${childWins ? 'border-primary bg-primary/5' : 'border-muted'}`}>
                 <div className="flex items-center gap-2">
                   <span className="text-xl">{childWins ? '🏆' : '🤖'}</span>
                   <span className="font-bold text-base">
-                    {childWins ? "You beat the computer!" : "Computer's optimized design"}
+                    {childWins ? 'You beat the computer! 🎉' : "Computer's optimized design"}
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
@@ -198,10 +397,10 @@ export default function OptimizeTab({ towerState, solverResult }: OptimizeTabPro
                 )}
                 {!childWins && result.savings > 0 && (
                   <p className="text-sm text-muted-foreground">
-                    The computer saved ${result.savings.toFixed(0)} by {removedCount > 0 ? `removing ${removedCount} member${removedCount > 1 ? 's' : ''}` : ''}
-                    {removedCount > 0 && thinnedCount > 0 ? ' and ' : ''}
-                    {thinnedCount > 0 ? `thinning ${thinnedCount} member${thinnedCount > 1 ? 's' : ''}` : ''}.
-                    Can you match or beat that in the Build tab?
+                    The computer saved ${result.savings.toFixed(0)} by
+                    {removedCount > 0 ? ` removing ${removedCount} member${removedCount > 1 ? 's' : ''}` : ''}
+                    {removedCount > 0 && thinnedCount > 0 ? ' and' : ''}
+                    {thinnedCount > 0 ? ` thinning ${thinnedCount} member${thinnedCount > 1 ? 's' : ''}` : ''}.
                   </p>
                 )}
               </div>
@@ -210,7 +409,7 @@ export default function OptimizeTab({ towerState, solverResult }: OptimizeTabPro
               {lens !== 'picture' && (
                 <div className="space-y-2">
                   <h4 className="font-bold text-sm text-muted-foreground uppercase tracking-wide">What the computer changed</h4>
-                  <div className="space-y-1 max-h-52 overflow-y-auto pr-1">
+                  <div className="space-y-1 max-h-48 overflow-y-auto pr-1">
                     {result.changes
                       .filter(c => c.action !== 'kept' || lens === 'engineer')
                       .map((c, i) => (
@@ -221,20 +420,70 @@ export default function OptimizeTab({ towerState, solverResult }: OptimizeTabPro
                           from={c.fromLayers}
                           to={c.toLayers}
                           saved={c.costSaved}
+                          reason={c.reason}
                         />
                       ))}
                   </div>
                 </div>
               )}
 
-              {/* Beat the computer challenge */}
-              {!childWins && (
-                <div className="p-3 bg-yellow-50 border border-yellow-300 rounded-lg text-sm">
-                  <div className="font-bold text-yellow-800 mb-1">🎯 Challenge: Beat the Computer!</div>
-                  <p className="text-yellow-700">
-                    Go to the Build tab and try to design a tower that costs less than
-                    <strong> ${result.optimizedCost.toFixed(0)}</strong> while keeping SF ≥ {f2(targetSF)}.
-                    Your design will never be changed automatically — only you can modify it!
+              {/* ── Five action buttons ── */}
+              <div className="space-y-2">
+                <h4 className="font-bold text-sm text-muted-foreground uppercase tracking-wide">What would you like to do?</h4>
+                <div className="flex flex-wrap gap-2">
+                  {/* Apply */}
+                  {towerHook && !childWins && (
+                    <button
+                      onClick={handleApply}
+                      className="px-4 py-2 bg-green-600 text-white rounded-lg font-bold text-sm hover:bg-green-700 transition flex items-center gap-1.5"
+                      title="Replace your current design with the computer's optimized version"
+                    >
+                      ✅ Apply
+                    </button>
+                  )}
+                  {/* Reject */}
+                  <button
+                    onClick={handleReject}
+                    className="px-4 py-2 bg-muted text-muted-foreground rounded-lg font-bold text-sm hover:bg-muted/80 transition flex items-center gap-1.5"
+                    title="Dismiss the result and keep your original design"
+                  >
+                    ✕ Reject
+                  </button>
+                  {/* Copy as New Design */}
+                  <button
+                    onClick={handleCopy}
+                    disabled={copied}
+                    className="px-4 py-2 bg-blue-500 text-white rounded-lg font-bold text-sm hover:bg-blue-600 disabled:opacity-50 transition flex items-center gap-1.5"
+                    title="Save the optimized design as a separate copy (your design stays unchanged)"
+                  >
+                    📋 {copied ? 'Saved!' : 'Copy as New Design'}
+                  </button>
+                  {/* Try to Beat It */}
+                  {!childWins && (
+                    <button
+                      onClick={handleTryToBeat}
+                      className="px-4 py-2 bg-yellow-500 text-white rounded-lg font-bold text-sm hover:bg-yellow-600 transition flex items-center gap-1.5"
+                      title="Go to Build tab and try to design a cheaper tower yourself"
+                    >
+                      🎯 Try to Beat It
+                    </button>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  <strong>Apply</strong> replaces your design ·
+                  <strong> Reject</strong> keeps yours ·
+                  <strong> Copy</strong> saves both ·
+                  <strong> Try to Beat It</strong> challenges you to do better
+                </p>
+              </div>
+
+              {/* Challenge prompt if child wins */}
+              {childWins && (
+                <div className="p-3 bg-primary/5 border border-primary rounded-lg text-sm">
+                  <div className="font-bold text-primary mb-1">🏆 You already beat the computer!</div>
+                  <p className="text-muted-foreground">
+                    Your design (${childCost.toFixed(0)}) is cheaper than the computer's (${result.optimizedCost.toFixed(0)})
+                    while meeting SF ≥ {f2(targetSF)}. Excellent engineering!
                   </p>
                 </div>
               )}

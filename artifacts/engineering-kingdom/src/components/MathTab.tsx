@@ -29,6 +29,8 @@ interface MathTabProps {
   onHighlight?: (memberId: string | null) => void;
   /** Currently highlighted member id from external selection. */
   highlightedMathId?: string | null;
+  /** Shared wind force (N) from CandyTower lifted state — for display/labels. */
+  windForce?: number;
 }
 
 // ─── Tiny helpers ──────────────────────────────────────────────────────────────

@@ -148,16 +148,33 @@ interface TrussCanvasProps {
   onSolverResult?: (result: SolverResult | null) => void;
   /** Member id highlighted from MathTab formula click; renders a teal glow ring. */
   highlightedMathId?: string | null;
+  /** Shared wind force lifted to CandyTower — slider value in Newtons. */
+  windForce?: number;
+  /** Setter for the shared wind force (lifted to CandyTower). */
+  setWindForce?: (v: number) => void;
 }
 
-export default function TrussCanvas({ towerHook, onSolverResult, highlightedMathId }: TrussCanvasProps) {
+export default function TrussCanvas({ towerHook, onSolverResult, highlightedMathId, windForce: windForceProp, setWindForce: setWindForceProp }: TrussCanvasProps) {
   const { state, dispatch, undo, redo, canUndo, canRedo } = towerHook;
   const svgRef = useRef<SVGSVGElement>(null);
   const [mode, setMode] = useState<Mode>({ kind: 'idle' });
   const [errMsg, setErrMsg] = useState('');
   const [kbCursor, setKbCursor] = useState<Vec2 | null>(null);
   const [kbPart, setKbPart] = useState<PartDef | null>(null);
-  const [windForce, setWindForce] = useState(2000); // N, default 2 kN
+  // Wind force: prefer lifted prop from CandyTower; fall back to local state for standalone use
+  const [windForceLocal, setWindForceLocal] = useState(2000);
+  const windForce = windForceProp ?? windForceLocal;
+  const setWindForce = setWindForceProp ?? setWindForceLocal;
+
+  // Mission banner — dismissed state lives in localStorage
+  const [missionDismissed, setMissionDismissed] = useState(() => {
+    try { return localStorage.getItem('candy-tower-mission-dismissed') === '1'; } catch { return false; }
+  });
+  function dismissMission() {
+    setMissionDismissed(true);
+    try { localStorage.setItem('candy-tower-mission-dismissed', '1'); } catch {}
+  }
+
   const [view, setView] = useState({ panX: 0, panY: 0, scale: 1 });
   const [panStart, setPanStart] = useState<{ svgX: number; svgY: number; panX: number; panY: number } | null>(null);
   const [panMoved, setPanMoved] = useState(false);
@@ -868,6 +885,28 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
           </Badge>
         </div>
       </div>
+
+      {/* Mission banner — dismissible story intro */}
+      {!missionDismissed && (
+        <div
+          className="flex items-start gap-3 rounded-xl border-2 border-orange-300 bg-gradient-to-r from-orange-50 to-yellow-50 p-3"
+          data-testid="mission-banner"
+        >
+          <span className="text-2xl leading-none shrink-0">👑</span>
+          <p className="flex-1 text-sm font-medium text-orange-900 leading-snug">
+            <span className="font-bold">Mission:</span> The Candy Queen needs a lookout tower, but a giant
+            monkey and the wolf keep testing it. Build a tower that survives while using as little candy as possible.
+          </p>
+          <button
+            onClick={dismissMission}
+            className="text-orange-400 hover:text-orange-700 text-xl leading-none shrink-0 transition-colors"
+            title="Dismiss mission brief"
+            aria-label="Dismiss mission banner"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {/* Error flash */}
       {errMsg && (
