@@ -1,0 +1,397 @@
+PRIMARY GOAL
+
+If a 6-year-old opened this project today, they should immediately want to keep playing.
+
+This sprint focuses on:
+
+animation
+visual feedback
+delight
+storytelling
+construction feel
+engineering intuition
+
+NOT more infrastructure.
+
+TASK 1
+LEGO-style Construction
+
+Improve the building experience.
+
+Children should enjoy building even before pressing Test.
+
+Requirements
+
+Large colorful candy pieces.
+
+Smooth drag.
+
+Snap animation.
+
+Soft placement sound.
+
+Hover highlighting.
+
+Ghost preview before dropping.
+
+Snap targets glow.
+
+Selected member glows.
+
+Large touch-friendly handles.
+
+Dragging should feel satisfying.
+
+TASK 2
+Animated Monkey
+
+The monkey becomes the first true animated character.
+
+Sequence
+
+🐵 Walk in.
+
+Look at tower.
+
+Scratch head.
+
+Lean.
+
+Push.
+
+Push harder.
+
+Celebrate if tower falls.
+
+Look surprised if tower survives.
+
+The push must use the real structural solver.
+
+Show the applied force.
+
+TASK 3
+Animated Wolf
+
+Sequence
+
+Walk in.
+
+Big inhale.
+
+Cheeks puff.
+
+Animated gust.
+
+Leaves blow.
+
+Candy wrapper flies.
+
+Wind arrows appear.
+
+Tower sways.
+
+Use the real distributed wind load.
+
+TASK 4
+Animated Elephants
+
+Elephants should not teleport.
+
+Walk onto the structure.
+
+One at a time.
+
+Each step slightly bends the tower.
+
+Show cumulative weight.
+
+Allow 1–6 elephants.
+
+TASK 5
+Banana Cargo
+
+Bananas should stack visually.
+
+Each bundle:
+
+adds weight
+
+updates equations
+
+updates cost
+
+updates stress
+
+updates load path
+
+Bananas tumble harmlessly if the tower collapses.
+
+TASK 6
+Progressive Failure
+
+Failure should happen gradually.
+
+Sequence
+
+green
+
+↓
+
+yellow
+
+↓
+
+orange
+
+↓
+
+red
+
+↓
+
+small crack
+
+↓
+
+large crack
+
+↓
+
+buckling
+
+↓
+
+collapse
+
+No instant disappear.
+
+TASK 7
+Engineering X-Ray Mode
+
+Add a new toggle.
+
+Normal
+
+Engineering X-Ray
+
+Engineering X-Ray displays
+
+force flow
+
+stress colors
+
+load paths
+
+support reactions
+
+equations
+
+highlighted members
+
+animated vectors
+
+This should become one of the signature features of Engineering Kingdom.
+
+TASK 8
+Load Path Animation
+
+When an elephant steps on the roof:
+
+roof glows
+
+↓
+
+beam glows
+
+↓
+
+diagonal glows
+
+↓
+
+column glows
+
+↓
+
+foundation glows
+
+Children should literally see where the force travels.
+
+TASK 9
+Pythagorean Animation
+
+Do not only display
+
+a²+b²=c²
+
+Animate it.
+
+Draw squares.
+
+Fill them with candy blocks.
+
+Animate
+
+9 blocks
+
+16 blocks
+
+=
+
+25 blocks
+
+Then animate the diagonal.
+
+TASK 10
+Vector Animation
+
+When a diagonal is selected:
+
+Animate
+
+Fd
+
+splitting into
+
+blue Fx
+
+green Fy
+
+Show the equations
+
+Fx = Fd·dx/L
+
+Fy = Fd·dy/L
+
+The arrows should move and balance the monkey force.
+
+TASK 11
+Stress Vision
+
+Members should change color continuously.
+
+Green
+
+Yellow
+
+Orange
+
+Red
+
+Selecting a member displays
+
+stress
+
+force
+
+utilization
+
+allowable
+
+buckling
+
+factor of safety
+
+TASK 12
+Engineer Doll
+
+The doll should become a companion.
+
+Walk beside the tower.
+
+Carry candy beams.
+
+Point at failed members.
+
+Celebrate.
+
+Look worried.
+
+Laugh after funny candy collapses.
+
+Shelter during lightning.
+
+Wave after success.
+
+The doll must use the currently saved outfit.
+
+TASK 13
+Story
+
+Add a simple story.
+
+"The Candy Queen needs a lookout tower.
+
+The monkey keeps trying to knock it down.
+
+The wolf keeps blowing it over.
+
+Can you build the strongest tower using the least candy?"
+
+Story should be skippable.
+
+TASK 14
+Sounds
+
+Soft candy sounds.
+
+Snap.
+
+Pop.
+
+Crunch.
+
+Wolf blow.
+
+Monkey push.
+
+Elephant footsteps.
+
+Cheering.
+
+Failure.
+
+All sounds should have a mute option.
+
+TASK 15
+Polish
+
+No dead space.
+
+No placeholder text.
+
+No static graphics.
+
+Everything should feel alive.
+
+Deliverables
+
+Do not report completion until you provide:
+
+• Browser screenshots
+
+• Browser recording
+
+• Updated tests
+
+• Build output
+
+• Changed files
+
+• Performance summary
+
+• Console log
+
+• Remaining limitations
+
+Stop after Candy Tower.
+
+Do not begin Beam Bridge.
+
+Wait for approval before modifying another project.
+
+One more thing
+
+I would add this final instruction at the very top:
+
+Before writing any code, play with the current Candy Tower for 5 minutes in the browser and identify every place where the experience feels static, confusing, or uninteresting. Use those observations to guide the implementation.

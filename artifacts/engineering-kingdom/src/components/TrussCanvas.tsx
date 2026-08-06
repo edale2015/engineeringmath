@@ -11,6 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import DollAvatar, { type DollPose } from '@/components/DollAvatar';
 import { useAppState } from '@/lib/stateStore';
+import { playSnap, playDelete, playUndo } from '@/lib/audio';
 import type { UseTowerStateReturn } from '@/lib/hooks/useTowerState';
 import type {
   TowerState, TowerNode, TowerMember, Vec2,
@@ -185,8 +186,14 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
   const [dollSize, setDollSize] = useState(100);
   const [briefPose, setBriefPose] = useState<DollPose | null>(null);
   const briefTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Track the most-recently placed member id for the pop-in animation
+  const [justPlacedId, setJustPlacedId] = useState<string | null>(null);
+  const justPlacedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Hover state — drives the candy-hover halo
+  const [hoveredMemberId, setHoveredMemberId] = useState<string | null>(null);
   const [appState] = useAppState();
   const activeDoll = appState.dolls[appState.activeDollIndex] ?? appState.dolls[0];
+  const soundEnabled = appState.preferences.soundEnabled;
 
   function flashBriefPose(pose: DollPose, ms = 1500) {
     setBriefPose(pose);
@@ -194,8 +201,11 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     briefTimerRef.current = setTimeout(() => setBriefPose(null), ms);
   }
 
-  // Cleanup timer on unmount
-  useEffect(() => () => { if (briefTimerRef.current) clearTimeout(briefTimerRef.current); }, []);
+  // Cleanup timers on unmount
+  useEffect(() => () => {
+    if (briefTimerRef.current) clearTimeout(briefTimerRef.current);
+    if (justPlacedTimerRef.current) clearTimeout(justPlacedTimerRef.current);
+  }, []);
 
   function cycleDollSize() {
     setDollSize(s => {
@@ -249,7 +259,7 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'z' && (e.ctrlKey || e.metaKey) && !e.shiftKey) { e.preventDefault(); undo(); }
+      if (e.key === 'z' && (e.ctrlKey || e.metaKey) && !e.shiftKey) { e.preventDefault(); undo(); if (soundEnabled) playUndo(); }
       if ((e.key === 'y' && (e.ctrlKey || e.metaKey)) || (e.key === 'z' && e.shiftKey && (e.ctrlKey || e.metaKey))) { e.preventDefault(); redo(); }
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (mode.kind === 'selected') deleteMember(mode.memberId);
@@ -274,7 +284,7 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mode, undo, redo, kbPart, kbCursor, state]);
+  }, [mode, undo, redo, kbPart, kbCursor, state, soundEnabled]);
 
   // ── Zoom via non-passive wheel listener ────────────────────────────────
 
@@ -364,6 +374,11 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     }
     dispatch({ ...s, members: [...s.members, member], supports }, `place-${part.kind}`);
     flashBriefPose('placing-member');
+    if (soundEnabled) playSnap();
+    // Trigger pop-in animation for the newly placed member
+    setJustPlacedId(member.id);
+    if (justPlacedTimerRef.current) clearTimeout(justPlacedTimerRef.current);
+    justPlacedTimerRef.current = setTimeout(() => setJustPlacedId(null), 400);
     setMode({ kind: 'selected', memberId: member.id });
   }
 
@@ -480,6 +495,7 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     );
     const next = pruneUnusedNodes({ ...state, members: updated });
     dispatch(next, 'delete-member');
+    if (soundEnabled) playDelete();
     setMode({ kind: 'idle' });
   }
 
@@ -604,6 +620,158 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     return utilizationColor(result?.utilization, MAT_COLORS[m.materialId] ?? '#888');
   }
 
+  // ── Candy shape rendering helpers ──────────────────────────────────────
+
+  /** Returns material-specific decorative SVG elements drawn on top of the
+   *  candy bar body.  All coordinates are in SVG px. */
+  function renderCandyDecor(
+    pA: { x: number; y: number }, pB: { x: number; y: number },
+    matId: string, halfW: number, len: number,
+    ux: number, uy: number, px: number, py: number,
+    angle: number, cx: number, cy: number,
+  ) {
+    switch (matId) {
+      case 'candy-cane': {
+        // Diagonal white stripe bands across the bar
+        const stripeCount = Math.max(2, Math.floor(len / 18));
+        return Array.from({ length: stripeCount }, (_, i) => {
+          const t = (i + 0.5) / stripeCount;
+          const sx = pA.x + ux * t * len;
+          const sy = pA.y + uy * t * len;
+          return (
+            <line key={i}
+              x1={sx + px * halfW} y1={sy + py * halfW}
+              x2={sx - px * halfW} y2={sy - py * halfW}
+              stroke="rgba(255,255,255,0.65)" strokeWidth={halfW * 0.75}
+              strokeLinecap="round" />
+          );
+        });
+      }
+      case 'chocolate': {
+        // Perpendicular segment-divider lines
+        const segCount = Math.max(1, Math.floor(len / 22));
+        if (segCount <= 1) return null;
+        return Array.from({ length: segCount - 1 }, (_, i) => {
+          const t = (i + 1) / segCount;
+          const sx = pA.x + ux * t * len;
+          const sy = pA.y + uy * t * len;
+          return (
+            <line key={i}
+              x1={sx + px * halfW * 0.88} y1={sy + py * halfW * 0.88}
+              x2={sx - px * halfW * 0.88} y2={sy - py * halfW * 0.88}
+              stroke="rgba(0,0,0,0.38)" strokeWidth={1.5} />
+          );
+        });
+      }
+      case 'marshmallow': {
+        // Inner soft oval — puffy look
+        return (
+          <rect x={cx - len * 0.4} y={cy - halfW * 0.55}
+            width={len * 0.8} height={halfW * 1.1} rx={halfW * 0.5}
+            transform={`rotate(${angle}, ${cx}, ${cy})`}
+            fill="rgba(255,255,255,0.48)" />
+        );
+      }
+      case 'wafer-stick': {
+        // Grid crosshatch — horizontal + vertical lines
+        const step = 11;
+        const hCount = Math.floor(len / step);
+        const items = [];
+        // Perpendicular rules (across the bar)
+        for (let i = 1; i < hCount; i++) {
+          const t = i / hCount;
+          const sx = pA.x + ux * t * len;
+          const sy = pA.y + uy * t * len;
+          items.push(
+            <line key={`v${i}`}
+              x1={sx + px * halfW * 0.85} y1={sy + py * halfW * 0.85}
+              x2={sx - px * halfW * 0.85} y2={sy - py * halfW * 0.85}
+              stroke="rgba(140,90,30,0.4)" strokeWidth={1} />
+          );
+        }
+        // Centre-line along the member
+        items.push(
+          <line key="cl"
+            x1={pA.x} y1={pA.y} x2={pB.x} y2={pB.y}
+            stroke="rgba(140,90,30,0.3)" strokeWidth={1} />
+        );
+        return items;
+      }
+      case 'licorice': {
+        // Rope-twist: two parallel grooves along the bar
+        return (
+          <>
+            <line
+              x1={pA.x + px * halfW * 0.42} y1={pA.y + py * halfW * 0.42}
+              x2={pB.x + px * halfW * 0.42} y2={pB.y + py * halfW * 0.42}
+              stroke="rgba(70,40,110,0.65)" strokeWidth={halfW * 0.55}
+              strokeLinecap="round" />
+            <line
+              x1={pA.x - px * halfW * 0.42} y1={pA.y - py * halfW * 0.42}
+              x2={pB.x - px * halfW * 0.42} y2={pB.y - py * halfW * 0.42}
+              stroke="rgba(10,0,20,0.45)" strokeWidth={halfW * 0.38}
+              strokeLinecap="round" />
+          </>
+        );
+      }
+      case 'gummy-bear': {
+        // Translucent inner highlight stripe
+        return (
+          <line
+            x1={pA.x + px * halfW * 0.3} y1={pA.y + py * halfW * 0.3}
+            x2={pB.x + px * halfW * 0.3} y2={pB.y + py * halfW * 0.3}
+            stroke="rgba(255,255,255,0.5)" strokeWidth={halfW * 0.52}
+            strokeLinecap="round" />
+        );
+      }
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Renders a candy-shaped member as a rotated pill (rounded rect) with
+   * material-specific decoration.  `opacity` controls ghosting.
+   */
+  function renderCandyBody(
+    pA: { x: number; y: number }, pB: { x: number; y: number },
+    matId: string, halfW: number, opacity = 1,
+  ) {
+    const dx = pB.x - pA.x;
+    const dy = pB.y - pA.y;
+    const len = Math.sqrt(dx * dx + dy * dy);
+    if (len < 2) return null;
+    const ux = dx / len; const uy = dy / len;
+    const perX = -uy; const perY = ux;          // perpendicular unit vector
+    const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+    const cx = (pA.x + pB.x) / 2;
+    const cy = (pA.y + pB.y) / 2;
+    const baseColor = MAT_COLORS[matId] ?? '#888';
+
+    return (
+      <g opacity={opacity}>
+        {/* Drop shadow */}
+        <rect x={cx - len / 2 + 1} y={cy - halfW + 3}
+          width={len - 2} height={halfW * 2 - 2} rx={halfW}
+          transform={`rotate(${angle}, ${cx + 1}, ${cy + 3})`}
+          fill="rgba(0,0,0,0.18)" />
+        {/* Main candy body */}
+        <rect x={cx - len / 2} y={cy - halfW}
+          width={len} height={halfW * 2} rx={halfW}
+          transform={`rotate(${angle}, ${cx}, ${cy})`}
+          fill={baseColor} />
+        {/* Material-specific decoration */}
+        {renderCandyDecor(pA, pB, matId, halfW, len, ux, uy, perX, perY, angle, cx, cy)}
+        {/* Universal top-shine highlight */}
+        <rect x={cx - len / 2 + halfW * 0.8} y={cy - halfW + 2}
+          width={Math.max(0, len - halfW * 1.6)} height={halfW * 0.5}
+          rx={halfW * 0.25}
+          transform={`rotate(${angle}, ${cx}, ${cy})`}
+          fill="rgba(255,255,255,0.26)" />
+      </g>
+    );
+  }
+
   function renderGrid() {
     const dots = [];
     for (let gx = GRID_X_MIN; gx <= GRID_X_MAX; gx++) {
@@ -624,32 +792,65 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     if (!nA || !nB) return null;
     const pA = modelToSVG(nA.pos);
     const pB = modelToSVG(nB.pos);
-    const col = memberColor(m);
-    const sw = KIND_STROKE[m.kind] + (m.layers - 1) * 2;
     const isGhost = m.isGhost || isGhostPreview;
     const isMathHighlighted = !isGhost && highlightedMathId === m.id;
+    const isJustPlaced = !isGhost && m.id === justPlacedId;
+
+    // Candy-bar half-width: base per kind, scaled by layers
+    const BASE_HALF_W: Record<MemberKind, number> = {
+      column: 7, beam: 7, 'diagonal-left': 6, 'diagonal-right': 6,
+      floor: 8, foundation: 10,
+    };
+    const halfW = (BASE_HALF_W[m.kind] ?? 7) + (m.layers - 1) * 2;
+
+    // Compute the rotated-rect geometry for halos (matching candy body)
+    const dx = pB.x - pA.x; const dy = pB.y - pA.y;
+    const len = Math.sqrt(dx * dx + dy * dy);
+    const angle = len > 0 ? Math.atan2(dy, dx) * 180 / Math.PI : 0;
+    const cx = (pA.x + pB.x) / 2; const cy = (pA.y + pB.y) / 2;
+
+    const isHovered = !isGhost && hoveredMemberId === m.id;
+
     return (
-      <g key={m.id} onClick={() => !isGhost && selectMember(m.id)} style={{ cursor: isGhost ? 'pointer' : 'pointer' }}>
-        {/* Math-highlight glow ring (from MathTab formula click) */}
+      <g key={m.id}
+        onClick={() => !isGhost && selectMember(m.id)}
+        onPointerEnter={() => !isGhost && setHoveredMemberId(m.id)}
+        onPointerLeave={() => setHoveredMemberId(id => id === m.id ? null : id)}
+        style={{ cursor: 'pointer' }}
+        className={isJustPlaced ? 'candy-member-pop' : undefined}>
+        {/* Hover halo — white brightness ring, distinct from yellow selection halo */}
+        {isHovered && !isSelected && (
+          <rect x={cx - len / 2 - 4} y={cy - halfW - 4}
+            width={len + 8} height={halfW * 2 + 8} rx={halfW + 4}
+            transform={`rotate(${angle}, ${cx}, ${cy})`}
+            fill="rgba(255,255,255,0.55)" />
+        )}
+        {/* Math-highlight glow ring (teal, from MathTab formula click) */}
         {isMathHighlighted && (
-          <line x1={pA.x} y1={pA.y} x2={pB.x} y2={pB.y}
-            stroke="#06b6d4" strokeWidth={sw + 10} opacity={0.45}
-            strokeLinecap="round" />
+          <rect x={cx - len / 2 - 8} y={cy - halfW - 8}
+            width={len + 16} height={halfW * 2 + 16} rx={halfW + 8}
+            transform={`rotate(${angle}, ${cx}, ${cy})`}
+            fill="#06b6d4" opacity={0.38} />
         )}
         {/* Selection halo */}
         {isSelected && (
-          <line x1={pA.x} y1={pA.y} x2={pB.x} y2={pB.y}
-            stroke="#FFBE0B" strokeWidth={sw + 6} opacity={0.5}
-            strokeLinecap="round" />
+          <rect x={cx - len / 2 - 5} y={cy - halfW - 5}
+            width={len + 10} height={halfW * 2 + 10} rx={halfW + 5}
+            transform={`rotate(${angle}, ${cx}, ${cy})`}
+            fill="#FFBE0B" opacity={0.55} />
         )}
-        <line x1={pA.x} y1={pA.y} x2={pB.x} y2={pB.y}
-          stroke={isGhost ? '#aaa' : col}
-          strokeWidth={isGhost ? 2 : sw}
-          strokeDasharray={isGhost ? '6 4' : undefined}
-          strokeLinecap="round"
-          opacity={isGhost ? 0.5 : 1}
-          data-type="member" data-id={m.id}
-        />
+        {/* Ghost members: dashed line, no candy texture */}
+        {isGhost ? (
+          <line x1={pA.x} y1={pA.y} x2={pB.x} y2={pB.y}
+            stroke="#aaa" strokeWidth={3}
+            strokeDasharray="6 4" strokeLinecap="round" opacity={0.5}
+            data-type="member" data-id={m.id} />
+        ) : (
+          /* Candy-shaped body */
+          <g data-type="member" data-id={m.id}>
+            {renderCandyBody(pA, pB, m.materialId, halfW)}
+          </g>
+        )}
         {/* Endpoint drag handles (only when selected and not ghost) */}
         {isSelected && !isGhost && (
           <>
@@ -714,10 +915,21 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     const midY = (pA.y + pB.y) / 2;
     const labelH = isDiag ? 58 : 42;
 
+    const BASE_HALF_W: Record<MemberKind, number> = {
+      column: 7, beam: 7, 'diagonal-left': 6, 'diagonal-right': 6,
+      floor: 8, foundation: 10,
+    };
+    const previewHalfW = BASE_HALF_W[mode.part.kind] ?? 7;
+
     return (
       <g opacity={0.85} style={{ pointerEvents: 'none' }}>
-        <line x1={pA.x} y1={pA.y} x2={pB.x} y2={pB.y}
-          stroke={col} strokeWidth={sw} strokeDasharray="8 4" strokeLinecap="round" />
+        {/* Candy-shaped ghost preview at 55% opacity */}
+        {mode.valid
+          ? renderCandyBody(pA, pB, mode.part.defaultMaterialId, previewHalfW, 0.55)
+          : <line x1={pA.x} y1={pA.y} x2={pB.x} y2={pB.y}
+              stroke="#E63946" strokeWidth={previewHalfW * 2}
+              strokeDasharray="8 4" strokeLinecap="round" opacity={0.5} />
+        }
         <circle cx={pA.x} cy={pA.y} r={6} fill={col} />
         <circle cx={pB.x} cy={pB.y} r={6} fill={col} />
         {/* Live geometry info box */}
@@ -797,6 +1009,26 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     if (!kbCursor) return null;
     const { x, y } = modelToSVG(kbCursor);
     return <circle cx={x} cy={y} r={14} fill="none" stroke="#06A77D" strokeWidth={3} strokeDasharray="4 2" />;
+  }
+
+  /** Pulsing glow ring shown at the current snap-target node during drag. */
+  function renderSnapGlow() {
+    let snapPos: Vec2 | null = null;
+    if (mode.kind === 'yard-drag') snapPos = mode.snapA;
+    else if (mode.kind === 'endpoint-drag') snapPos = mode.snapNew;
+    if (!snapPos) return null;
+    const { x, y } = modelToSVG(snapPos);
+    return (
+      <g style={{ pointerEvents: 'none' }}>
+        {/* Outer pulse ring */}
+        <circle cx={x} cy={y} r={16}
+          fill="none" stroke="#FFBE0B" strokeWidth={3}
+          className="candy-snap-glow" opacity={0.9} />
+        {/* Inner fill dot */}
+        <circle cx={x} cy={y} r={5}
+          fill="#FFBE0B" opacity={0.7} />
+      </g>
+    );
   }
 
   function renderSupports() {
@@ -1018,6 +1250,9 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
 
               {/* Instability warnings */}
               {renderInstabilityWarnings()}
+
+              {/* Snap target glow */}
+              {renderSnapGlow()}
 
               {/* Drag previews */}
               {renderGhostPreview()}
