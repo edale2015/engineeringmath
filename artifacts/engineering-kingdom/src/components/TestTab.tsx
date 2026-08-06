@@ -797,19 +797,23 @@ function LightningBolt({ actor, state, ramp, simTime }: {
 }
 
 // ─── SVG: Earthquake shake ────────────────────────────────────────────────────
-function EarthquakeShake({ actor, simTime, ramp, children }: {
-  actor: LoadActorState | undefined; simTime: number; ramp: number; children: ReactNode;
+// EarthquakeShake — receives pre-scaled actor from displayActors so amplitude/gating
+// uses the scaled magnitude (which is 0 after durationFrac expires, stopping the shake).
+// rawRamp is only used for the aftershock phase trigger (independent of actor duration).
+function EarthquakeShake({ actor, simTime, rawRamp, children }: {
+  actor: LoadActorState | undefined; simTime: number; rawRamp: number; children: ReactNode;
 }) {
-  if (!actor?.active) return <>{children}</>;
+  // Gate: no active scaled actor, or scaled magnitude already zeroed by durationFrac
+  if (!actor?.active || actor.magnitude <= 0) return <>{children}</>;
   // Scale amplitude by the ramp-based envelope (builds → eases → aftershock)
   const baseAmp = Math.min(7, (actor.magnitude - 4) * 1.6);
-  const envelope = earthquakeEnvelope(ramp);
+  const envelope = earthquakeEnvelope(rawRamp);
   const amp = baseAmp * envelope;
   // Primary horizontal shake at 10 Hz; secondary vertical at 7 Hz
   const shakeX = Math.sin(simTime * 10) * amp;
   const shakeY = Math.cos(simTime * 7)  * amp * 0.38;
-  // Aftershock: extra jitter at high frequency when ramp ≥ 0.90
-  const afterX = ramp >= 0.90 ? Math.sin(simTime * 18) * baseAmp * 0.3 : 0;
+  // Aftershock: extra jitter at high frequency when rawRamp ≥ 0.90
+  const afterX = rawRamp >= 0.90 ? Math.sin(simTime * 18) * baseAmp * 0.3 : 0;
   return <g transform={`translate(${shakeX + afterX},${shakeY})`}>{children}</g>;
 }
 
@@ -935,7 +939,7 @@ function SvgWolfBody({ phase, simTime, isGusting, isHowling, reducedMotion, soun
   );
 }
 
-function WolfSprite({ actor, simTime, ramp, simPhase, reducedMotion, soundEnabled }: {
+export function WolfSprite({ actor, simTime, ramp, simPhase, reducedMotion, soundEnabled }: {
   actor: LoadActorState; simTime: number; ramp: number;
   simPhase: SimPhase; reducedMotion: boolean; soundEnabled: boolean;
 }) {
@@ -2270,8 +2274,10 @@ export default function TestTab({ towerState }: TestTabProps) {
                 state={towerState} ramp={ramp} simTime={simTime} />
             )}
 
-            {/* Earthquake shake wrapper */}
-            <EarthquakeShake actor={earthquakeActor} simTime={simTime} ramp={ramp}>
+            {/* Earthquake shake wrapper — pre-scaled actor so shaking stops after durationFrac */}
+            <EarthquakeShake
+              actor={displayActors.find(a => a.kind === 'earthquake' && a.active)}
+              simTime={simTime} rawRamp={ramp}>
 
               {/* Support triangles */}
               {towerState.supports.map(sp => {

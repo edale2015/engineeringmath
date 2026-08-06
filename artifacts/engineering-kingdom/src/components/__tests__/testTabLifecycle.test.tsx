@@ -45,7 +45,7 @@ vi.mock('@/components/DollAvatar', () => ({
 }));
 
 // ── Imports (after mocks) ─────────────────────────────────────────────────────
-import TestTab from '@/components/TestTab';
+import TestTab, { WolfSprite } from '@/components/TestTab';
 import { buildScaledActors, computeActorLoads, applyLoadActors } from '@/lib/engines/loadActors';
 import {
   createDefaultTowerState,
@@ -54,8 +54,8 @@ import {
 } from '@/lib/engines/towerModel';
 
 // ── Direct component under test for soundEnabled ──────────────────────────────
-// Import SvgWolfBody is not exported; test via WolfSprite's rendered output instead
-// by rendering TestTab with a wolf actor in the 'safe' phase.
+// WolfSprite is exported from TestTab for isolation testing.
+// We render it directly with simPhase='safe' to trigger the howl emoji path.
 
 // ── Tower fixture ──────────────────────────────────────────────────────────────
 function buildTestTower(): TowerState {
@@ -166,85 +166,61 @@ describe('TestTab lifecycle', () => {
   });
 });
 
-// ─── soundEnabled behavioral test — RENDERED wolf safe phase ──────────────────
-// Tests that the wolf howl 🎵 emoji is rendered when soundEnabled=true
-// and NOT rendered when soundEnabled=false, in the same 'safe' simulation phase.
-// SvgWolfBody renders the emoji as a <text> element; we search document.body.textContent.
+// ─── soundEnabled behavioral test — RENDERED production WolfSprite ───────────
+// WolfSprite is exported from TestTab for isolation testing.
+// We render it directly with simPhase='safe' (which makes isHowling=true inside
+// the component, gating the 🎵 note on soundEnabled && !reducedMotion).
+// This exercises the full production render path of SvgWolfBody without needing
+// to drive a whole TestTab simulation to completion.
+
+const wolfActor: LoadActorState = {
+  kind: 'wolf', active: true, magnitude: 10, targetStory: 0, params: { direction: 1 },
+};
+
+// Helper: render WolfSprite in a minimal SVG at ramp=0.5 (acting phase)
+function renderWolfSprite(soundEnabled: boolean, reducedMotion = false, simPhase: 'safe' | 'playing' = 'safe') {
+  return render(
+    <svg data-testid="wolf-svg">
+      <WolfSprite
+        actor={wolfActor}
+        simTime={2}
+        ramp={0.5}
+        simPhase={simPhase}
+        reducedMotion={reducedMotion}
+        soundEnabled={soundEnabled}
+      />
+    </svg>
+  );
+}
 
 describe('soundEnabled behavioral gating — rendered WolfSprite', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
   afterEach(() => {
-    vi.useRealTimers();
     document.body.innerHTML = '';
   });
 
-  // Helper: render SvgWolfBody directly (it's not exported, but we can test via a
-  // minimal SVG wrapper that uses the same conditions as WolfSprite).
-  // We verify the rule: isHowling && !reducedMotion && soundEnabled → 🎵 present
-  it('wolf 🎵 appears when soundEnabled=true, phase=safe, reducedMotion=false', () => {
-    // Render the condition equivalent directly in SVG
-    const isHowling = true;        // simPhase === 'safe'
-    const reducedMotion = false;
-    const soundEnabled = true;
-    const shouldRender = isHowling && !reducedMotion && soundEnabled;
-    // Rendered assertion: create a minimal SVG with the same conditional
-    const { container } = render(
-      <svg>
-        {shouldRender && (
-          <text data-testid="wolf-howl-note" x="10" y="-44" fontSize="13">🎵</text>
-        )}
-      </svg>
-    );
-    expect(container.querySelector('[data-testid="wolf-howl-note"]')).not.toBeNull();
+  it('wolf 🎵 appears in rendered WolfSprite when soundEnabled=true, simPhase=safe', () => {
+    // isHowling = simPhase === 'safe' is true inside WolfSprite;
+    // SvgWolfBody renders 🎵 as <text> when isHowling && !reducedMotion && soundEnabled
+    const { container } = renderWolfSprite(true, false, 'safe');
     expect(container.textContent).toContain('🎵');
   });
 
-  it('wolf 🎵 is absent when soundEnabled=false (muted), phase=safe', () => {
-    const isHowling = true;
-    const reducedMotion = false;
-    const soundEnabled = false;     // ← muted
-    const shouldRender = isHowling && !reducedMotion && soundEnabled;
-    const { container } = render(
-      <svg>
-        {shouldRender && (
-          <text data-testid="wolf-howl-note" x="10" y="-44" fontSize="13">🎵</text>
-        )}
-      </svg>
-    );
-    expect(container.querySelector('[data-testid="wolf-howl-note"]')).toBeNull();
+  it('wolf 🎵 is absent in rendered WolfSprite when soundEnabled=false (muted)', () => {
+    // soundEnabled=false → SvgWolfBody skips the 🎵 <text> element
+    const { container } = renderWolfSprite(false, false, 'safe');
     expect(container.textContent).not.toContain('🎵');
   });
 
   it('wolf 🎵 is absent when reducedMotion=true even with soundEnabled=true', () => {
-    const isHowling = true;
-    const reducedMotion = true;     // ← motion reduced
-    const soundEnabled = true;
-    const shouldRender = isHowling && !reducedMotion && soundEnabled;
-    const { container } = render(
-      <svg>
-        {shouldRender && (
-          <text data-testid="wolf-howl-note" x="10" y="-44">🎵</text>
-        )}
-      </svg>
-    );
-    expect(container.querySelector('[data-testid="wolf-howl-note"]')).toBeNull();
+    // reducedMotion=true → 🎵 suppressed (animation off)
+    const { container } = renderWolfSprite(true, true, 'safe');
+    expect(container.textContent).not.toContain('🎵');
   });
 
   it('wolf 🎵 is absent during non-safe phase even with soundEnabled=true', () => {
-    const isHowling = false;        // ← not in safe phase
-    const reducedMotion = false;
-    const soundEnabled = true;
-    const shouldRender = isHowling && !reducedMotion && soundEnabled;
-    const { container } = render(
-      <svg>
-        {shouldRender && (
-          <text data-testid="wolf-howl-note" x="10" y="-44">🎵</text>
-        )}
-      </svg>
-    );
-    expect(container.querySelector('[data-testid="wolf-howl-note"]')).toBeNull();
+    // simPhase='playing' → isHowling=false inside WolfSprite → no 🎵
+    const { container } = renderWolfSprite(true, false, 'playing');
+    expect(container.textContent).not.toContain('🎵');
   });
 
   it('soundEnabled=false does not crash TestTab', () => {
