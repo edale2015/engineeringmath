@@ -429,4 +429,72 @@ describe('per-actor controls wired to solver', () => {
     const solverFx = Math.abs(computeActorLoads(tower, scaled).reduce((s, lv) => s + lv.fx, 0)) / 1000;
     expect(displayedKN).toBeCloseTo(solverFx, 1);
   });
+
+  // ── Lightning: scaled actor badge and target match solver ─────────────────
+  // LightningBolt now receives the scaled display actor, which carries:
+  //   • params.targetMemberIndex  = time-cycled index when randomTarget=1
+  //   • params.damageFraction     = baseDamage × sqrt(intensity)  (amplified)
+  // These tests verify that the badge values and target index match what the solver uses.
+
+  it('lightning intensity=4: scaled damageFraction > raw damageFraction', () => {
+    const raw: LoadActorState = { kind: 'lightning', active: true, magnitude: 50,
+      targetStory: 0, params: { damageFraction: 0.3, intensity: 4, randomTarget: 0 } };
+    const scaled = buildScaledActors([raw], 1, 0, 8)[0];
+    expect(scaled.params?.damageFraction as number).toBeGreaterThan(0.3);
+    // effectiveDamage = min(0.95, 0.3 * sqrt(4)) = min(0.95, 0.6) = 0.6
+    expect(scaled.params?.damageFraction as number).toBeCloseTo(0.6, 2);
+  });
+
+  it('lightning randomTarget=1: scaled targetMemberIndex cycles deterministically with simTime', () => {
+    const raw: LoadActorState = { kind: 'lightning', active: true, magnitude: 50,
+      targetStory: 0, params: { damageFraction: 0.5, intensity: 1, randomTarget: 1 } };
+    const count = 6;
+    // cycleHz = 0.5 * intensity = 0.5; idx = floor(simTime * 0.5) % count
+    const at0   = buildScaledActors([raw], 1, 0,   count)[0].params?.targetMemberIndex as number;
+    const at4   = buildScaledActors([raw], 1, 4,   count)[0].params?.targetMemberIndex as number;
+    const at8   = buildScaledActors([raw], 1, 8,   count)[0].params?.targetMemberIndex as number;
+    // at0: floor(0*0.5)%6 = 0; at4: floor(4*0.5)%6 = 2; at8: floor(8*0.5)%6 = 4
+    expect(at0).toBe(0);
+    expect(at4).toBe(2);
+    expect(at8).toBe(4);
+  });
+
+  it('lightning randomTarget=1: display actor targetMemberIndex is within member list bounds', () => {
+    const tower = buildTestTower();
+    const raw: LoadActorState = { kind: 'lightning', active: true, magnitude: 80,
+      targetStory: 0, params: { damageFraction: 0.5, intensity: 1, randomTarget: 1 } };
+    const active = tower.members.filter(m => m.active && !m.isGhost);
+    const memberCount = active.length;
+    // Verify at several simTime values that the cycled index is in-bounds
+    [0, 3, 6, 9].forEach(simTime => {
+      const scaled = buildScaledActors([raw], 1, simTime, memberCount)[0];
+      const idx = Math.floor(scaled.params?.targetMemberIndex as number ?? 0);
+      // Index must be in [0, memberCount-1] — same range the solver uses
+      expect(idx).toBeGreaterThanOrEqual(0);
+      expect(idx).toBeLessThan(memberCount);
+      // The member the display bolt points to must exist in the active member list
+      expect(active[idx]).toBeDefined();
+    });
+  });
+
+  // ── Elephant count=0: no sprite, no solver load ───────────────────────────
+  // Metadata min is now 0. A child can decrement count to 0 to remove all elephants.
+
+  it('elephant magnitude=0: computeActorLoads returns empty (no load)', () => {
+    const tower = buildTestTower();
+    const raw: LoadActorState = { kind: 'elephant', active: true, magnitude: 0,
+      targetStory: 0, params: {} };
+    const scaled = buildScaledActors([raw], 1, 0, 8)[0];
+    // round(0) = 0 → zero-force guard fires
+    expect(Math.round(scaled.magnitude)).toBe(0);
+    expect(computeActorLoads(tower, scaled)).toHaveLength(0);
+  });
+
+  it('elephant magnitude=0: visible count is 0 (no sprite would render)', () => {
+    const raw: LoadActorState = { kind: 'elephant', active: true, magnitude: 0,
+      targetStory: 0, params: {} };
+    const scaled = buildScaledActors([raw], 1, 0, 8)[0];
+    // ElephantEntry renders when actor.magnitude >= 0.5; 0 < 0.5 → component returns null
+    expect(scaled.magnitude).toBeLessThan(0.5);
+  });
 });

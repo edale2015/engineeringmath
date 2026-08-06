@@ -127,7 +127,7 @@ const ACTOR_META: Record<string, {
 }> = {
   'monkey':     { emoji: '🐒', label: 'Monkey Push',  unit: 'N',   min: 100,  max: 15_000, step: 100 },
   'wolf':       { emoji: '🐺', label: 'Wolf Wind',    unit: 'm/s', min: 1,    max: 40,     step: 1   },
-  'elephant':   { emoji: '🐘', label: 'Elephants',    unit: 'x',   min: 1,    max: 6,      step: 1   },
+  'elephant':   { emoji: '🐘', label: 'Elephants',    unit: 'x',   min: 0,    max: 6,      step: 1   },
   'banana':     { emoji: '🍌', label: 'Banana Cargo', unit: 'x',   min: 1,    max: 12,     step: 1   },
   'wind-left':  { emoji: '🌬️', label: 'Wind Left',   unit: 'N',   min: 100,  max: 20_000, step: 100 },
   'wind-right': { emoji: '💨', label: 'Wind Right',   unit: 'N',   min: 100,  max: 20_000, step: 100 },
@@ -699,8 +699,11 @@ function ElephantEntry({ actor, state, ramp, simTime, simPhase, reducedMotion }:
         // Newest elephant (just crossed threshold) gets arrival animation
         const isNewest = (i === visible - 1) &&
           actor.magnitude >= i + 0.5 && actor.magnitude < i + 1.5;
-        const slideCls = (isSafe && !reducedMotion) ? 'elephant-cushion-slide' : undefined;
-        const arriveCls = (!isSafe && isNewest && !reducedMotion) ? 'elephant-arrive' : undefined;
+        // 'failed' phase: tower collapses — elephants scramble off (child-safe cushion exit)
+        // 'safe' phase: tower survives — elephants depart calmly (departure slide)
+        const isFailed = simPhase === 'failed';
+        const slideCls = ((isFailed || isSafe) && !reducedMotion) ? 'elephant-cushion-slide' : undefined;
+        const arriveCls = (!isFailed && !isSafe && isNewest && !reducedMotion) ? 'elephant-arrive' : undefined;
         return (
           <g key={`el-${i}-${visible}`} className={slideCls ?? arriveCls}>
             <g transform={`translate(${ex},${ey})`}>
@@ -2267,10 +2270,11 @@ export default function TestTab({ towerState }: TestTabProps) {
               </filter>
             </defs>
 
-            {/* Lightning bolt (behind structure) */}
-            {actors.find(a => a.kind === 'lightning' && a.active) && (
+            {/* Lightning bolt — pre-scaled actor: correct time-cycled targetMemberIndex
+                and intensity-amplified damageFraction match what the solver applies */}
+            {displayActors.some(a => a.kind === 'lightning' && a.active) && (
               <LightningBolt
-                actor={actors.find(a => a.kind === 'lightning')!}
+                actor={displayActors.find(a => a.kind === 'lightning')!}
                 state={towerState} ramp={ramp} simTime={simTime} />
             )}
 
