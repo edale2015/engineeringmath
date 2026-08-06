@@ -13,7 +13,46 @@ import {
 } from '@/lib/engines/optimizerEngine';
 import { modelToSVG, CANVAS_W, CANVAS_H, GROUND_SVG_Y, memberLengthM } from '@/lib/engines/trussHelpers';
 import { useLearningLens } from '@/lib/hooks/useLearningLens';
-import type { UseTowerStateReturn } from '@/lib/hooks/useTowerState';
+import type { TowerStateSnapshot, UseTowerStateReturn } from '@/lib/hooks/useTowerState';
+
+// ─── Snapshot persistence helpers ────────────────────────────────────────────
+const COPY_KEY_PREFIX = 'candy-tower-design-copy-';
+
+function listSavedCopies(): TowerStateSnapshot[] {
+  const out: TowerStateSnapshot[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(COPY_KEY_PREFIX)) {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const snap = JSON.parse(raw) as TowerStateSnapshot;
+          out.push(snap);
+        }
+      }
+    }
+  } catch {}
+  return out.sort((a, b) => b.timestamp - a.timestamp); // newest first
+}
+
+function saveSnapshotToStorage(snap: TowerStateSnapshot): void {
+  try {
+    const key = `${COPY_KEY_PREFIX}${snap.timestamp}`;
+    localStorage.setItem(key, JSON.stringify(snap));
+  } catch {}
+}
+
+function deleteSavedCopy(timestamp: number): void {
+  try {
+    localStorage.removeItem(`${COPY_KEY_PREFIX}${timestamp}`);
+  } catch {}
+}
+
+function formatDate(ts: number): string {
+  try {
+    return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch { return ''; }
+}
 
 interface OptimizeTabProps {
   towerState: TowerState;
@@ -166,7 +205,8 @@ export default function OptimizeTab({ towerState, solverResult, towerHook, windF
   const [cancelRef] = useState<{ token: CancelToken | null }>({ token: null });
   const [rejected, setRejected] = useState(false);
   const [applied, setApplied] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copiedSnap, setCopiedSnap] = useState<TowerStateSnapshot | null>(null);
+  const [savedCopies, setSavedCopies] = useState<TowerStateSnapshot[]>(() => listSavedCopies());
   const [beatMode, setBeatMode] = useState(false);
 
   const childSF = solverResult?.isMechanism ? 0 : (solverResult?.safetyFactor ?? 0);
@@ -180,16 +220,16 @@ export default function OptimizeTab({ towerState, solverResult, towerHook, windF
     setResult(null);
     setRejected(false);
     setApplied(false);
-    setCopied(false);
+    setCopiedSnap(null);
     setBeatMode(false);
 
     setTimeout(() => {
-      const r = runOptimizer(towerState, { targetSF, cancel: token });
+      const r = runOptimizer(towerState, { targetSF, windForce, cancel: token });
       setResult(r);
       setRunning(false);
       cancelRef.token = null;
     }, 0);
-  }, [towerState, solverResult, targetSF, cancelRef]);
+  }, [towerState, solverResult, targetSF, windForce, cancelRef]);
 
   const handleCancel = useCallback(() => {
     if (cancelRef.token) cancelRef.token.cancelled = true;
@@ -207,16 +247,32 @@ export default function OptimizeTab({ towerState, solverResult, towerHook, windF
     setResult(null);
   }, []);
 
+  /** Save a loadable snapshot of the optimized design. Uses towerHook.save() so
+   *  the snapshot is a full TowerStateSnapshot that can be restored via towerHook.restore(). */
   const handleCopy = useCallback(() => {
-    if (!result) return;
-    try {
-      const key = `candy-tower-design-copy-${Date.now()}`;
-      localStorage.setItem(key, JSON.stringify(result.optimizedState));
-      setCopied(true);
-    } catch {
-      setCopied(true); // silent fail
-    }
-  }, [result]);
+    if (!result || !towerHook) return;
+    // Temporarily dispatch the optimized state, save its snapshot, then undo.
+    // Simpler: build the snapshot directly (same shape as towerHook.save()).
+    const snap: TowerStateSnapshot = {
+      state: result.optimizedState,
+      timestamp: Date.now(),
+      label: `Computer's optimized design — $${result.optimizedCost.toFixed(0)}, SF ${result.achievedSF.toFixed(2)}`,
+    };
+    saveSnapshotToStorage(snap);
+    setCopiedSnap(snap);
+    setSavedCopies(listSavedCopies());
+  }, [result, towerHook]);
+
+  const handleRestoreCopy = useCallback((snap: TowerStateSnapshot) => {
+    if (!towerHook) return;
+    towerHook.restore(snap);
+  }, [towerHook]);
+
+  const handleDeleteCopy = useCallback((ts: number) => {
+    deleteSavedCopy(ts);
+    setSavedCopies(listSavedCopies());
+    if (copiedSnap?.timestamp === ts) setCopiedSnap(null);
+  }, [copiedSnap]);
 
   const handleTryToBeat = useCallback(() => {
     setBeatMode(true);
@@ -269,9 +325,10 @@ export default function OptimizeTab({ towerState, solverResult, towerHook, windF
           Optimization rejected — your original design is untouched. Run again when ready.
         </div>
       )}
-      {copied && (
+      {copiedSnap && (
         <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-800">
-          📋 Optimized design saved as a copy in your browser. Your current design is unchanged.
+          📋 Optimized design saved as "<span className="font-semibold">{copiedSnap.label}</span>".
+          Load it from the <strong>Saved Copies</strong> panel below. Your current design is unchanged.
         </div>
       )}
       {beatMode && (
@@ -450,14 +507,16 @@ export default function OptimizeTab({ towerState, solverResult, towerHook, windF
                     ✕ Reject
                   </button>
                   {/* Copy as New Design */}
-                  <button
-                    onClick={handleCopy}
-                    disabled={copied}
-                    className="px-4 py-2 bg-blue-500 text-white rounded-lg font-bold text-sm hover:bg-blue-600 disabled:opacity-50 transition flex items-center gap-1.5"
-                    title="Save the optimized design as a separate copy (your design stays unchanged)"
-                  >
-                    📋 {copied ? 'Saved!' : 'Copy as New Design'}
-                  </button>
+                  {towerHook && (
+                    <button
+                      onClick={handleCopy}
+                      disabled={!!copiedSnap}
+                      className="px-4 py-2 bg-blue-500 text-white rounded-lg font-bold text-sm hover:bg-blue-600 disabled:opacity-50 transition flex items-center gap-1.5"
+                      title="Save the optimized design as a loadable copy (your design stays unchanged)"
+                    >
+                      📋 {copiedSnap ? 'Saved!' : 'Copy as New Design'}
+                    </button>
+                  )}
                   {/* Try to Beat It */}
                   {!childWins && (
                     <button
@@ -495,6 +554,42 @@ export default function OptimizeTab({ towerState, solverResult, towerHook, windF
       {result?.isCancelled && (
         <div className="p-3 bg-muted rounded-lg text-sm text-muted-foreground">
           Optimization cancelled. Run again when ready.
+        </div>
+      )}
+
+      {/* ── Saved Copies panel — always visible when copies exist ── */}
+      {savedCopies.length > 0 && towerHook && (
+        <div className="border-2 border-blue-200 rounded-xl p-3 space-y-2">
+          <h4 className="font-bold text-sm text-blue-700 flex items-center gap-1.5">
+            📂 Saved Copies
+            <span className="text-xs font-normal text-muted-foreground ml-1">
+              — load any into the Build tab (replaces current design; undoable)
+            </span>
+          </h4>
+          <div className="space-y-1 max-h-40 overflow-y-auto pr-1">
+            {savedCopies.map(snap => (
+              <div key={snap.timestamp} className="flex items-center gap-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-1.5">
+                <div className="flex-1 min-w-0">
+                  <div className="text-xs font-semibold text-blue-900 truncate">{snap.label}</div>
+                  <div className="text-xs text-muted-foreground">{formatDate(snap.timestamp)}</div>
+                </div>
+                <button
+                  onClick={() => handleRestoreCopy(snap)}
+                  className="px-2 py-1 bg-blue-600 text-white rounded text-xs font-bold hover:bg-blue-700 transition shrink-0"
+                  title="Load this design into the Build tab"
+                >
+                  Load
+                </button>
+                <button
+                  onClick={() => handleDeleteCopy(snap.timestamp)}
+                  className="px-1.5 py-1 text-muted-foreground hover:text-red-600 rounded text-xs transition shrink-0"
+                  title="Delete this saved copy"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

@@ -60,8 +60,8 @@ function scaleMember(m: TowerMember, newLayers: number): TowerMember {
   };
 }
 
-function solveWithWind(state: TowerState): SolverResult {
-  return solve(applyWindLoad(state, 2000));
+function solveWithWind(state: TowerState, windForce: number): SolverResult {
+  return solve(applyWindLoad(state, windForce));
 }
 
 function memberLength(state: TowerState, m: TowerMember): number {
@@ -77,12 +77,14 @@ export function runOptimizer(
   base: TowerState,
   options: {
     targetSF: number;
+    /** Wind force (N) to use for every solve. Defaults to 2000 N if omitted. */
+    windForce?: number;
     cancel?: CancelToken;
   },
 ): OptimizerResult {
-  const { targetSF, cancel } = options;
+  const { targetSF, windForce = 2000, cancel } = options;
 
-  const baseline = solveWithWind(base);
+  const baseline = solveWithWind(base, windForce);
   if (baseline.isMechanism) {
     return {
       optimizedState: base,
@@ -117,7 +119,7 @@ export function runOptimizer(
       ),
     };
 
-    const result = solveWithWind(candidate);
+    const result = solveWithWind(candidate, windForce);
     if (!result.isMechanism && result.safetyFactor >= targetSF) {
       const len = memberLength(current, m);
       const saved = m.costPerMetre * m.layers * len;
@@ -146,7 +148,7 @@ export function runOptimizer(
       members: current.members.map(mb => mb.id === m.id ? thinned : mb),
     };
 
-    const result = solveWithWind(candidate);
+    const result = solveWithWind(candidate, windForce);
     if (!result.isMechanism && result.safetyFactor >= targetSF) {
       const len = memberLength(current, m);
       const saved = m.costPerMetre * len; // 1 fewer layer
@@ -183,7 +185,7 @@ export function runOptimizer(
       }
     });
 
-  const finalResult = solveWithWind(current);
+  const finalResult = solveWithWind(current, windForce);
   const optimizedCost = totalCost(current);
 
   return {
