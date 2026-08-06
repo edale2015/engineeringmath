@@ -598,4 +598,63 @@
   .stress-transition {
     transition: stroke 0.5s ease, fill 0.5s ease, opacity 0.4s ease;
   }
+
+  /* ── Task #54: Actor animation enhancements ──────────────────────────── */
+
+  /* Monkey tumble — spins and slides off-screen when tower collapses */
+  @keyframes monkey-tumble {
+    0%   { transform: rotate(0deg)    translate(0,     0);    opacity: 1;   }
+    30%  { transform: rotate(-150deg) translate(-20px, -10px); opacity: 1;  }
+    65%  { transform: rotate(-340deg) translate(-42px,  3px); opacity: 0.6; }
+    100% { transform: rotate(-510deg) translate(-70px,  0);   opacity: 0;   }
+  }
+  .monkey-tumble {
+    animation: monkey-tumble 1.05s cubic-bezier(0.4, 0, 0.8, 1) forwards;
+    transform-box: fill-box;
+    transform-origin: center center;
+  }
+
+  /* Wolf howl — head tilts back and holds while calling out */
+  @keyframes wolf-howl {
+    0%, 100% { transform: rotate(0deg)   translateY(0);    }
+    35%       { transform: rotate(-25deg) translateY(-6px); }
+    65%       { transform: rotate(-20deg) translateY(-5px); }
+  }
+  .wolf-howl {
+    animation: wolf-howl 1.2s ease-in-out infinite;
+    transform-box: fill-box;
+    transform-origin: 12px -18px;
+  }
+
+  /* Banana tumble-scatter — each bunch spins outward on collapse */
+  @keyframes banana-tumble {
+    0%   { opacity: 1;   }
+    60%  { opacity: 0.5; }
+    100% { opacity: 0;   }
+  }
+  .banana-tumble {
+    animation: banana-tumble 0.85s ease-out forwards;
+    transform-box: fill-box;
+  }
+
+  /* Elephant cushion-slide — slides off canvas when load passes harmlessly */
+  @keyframes elephant-cushion-slide {
+    0%   { transform: translateX(0);    opacity: 1; }
+    100% { transform: translateX(80px); opacity: 0; }
+  }
+  .elephant-cushion-slide {
+    animation: elephant-cushion-slide 1.3s ease-in 0.3s forwards;
+    transform-box: fill-box;
+  }
+
+  /* Wind gather swirl — rotates near the wind source during gust gather */
+  @keyframes wind-gather-spin {
+    from { transform: rotate(0deg); }
+    to   { transform: rotate(360deg); }
+  }
+  .wind-gather-spin {
+    animation: wind-gather-spin 0.8s linear infinite;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
 }
