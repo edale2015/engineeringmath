@@ -27,6 +27,10 @@ import { solve } from '@/lib/engines/trussEngine';
 import type {
   TowerState, SolverResult, LoadActorState, FailureResult, MaterialDefinition,
 } from '@/lib/engines/towerModel';
+import {
+  createRecording, recordFrame, getSnapshot,
+  type ReplayRecording, type FrameSnapshot,
+} from '@/lib/engines/replayEngine';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 const RAMP_DURATION_S = 8;
@@ -39,7 +43,11 @@ const FAILURE_STAGE_MS = [350, 300, 300, 500, 400, 600, 250, 350, 500, 300];
 // ─── Types ──────────────────────────────────────────────────────────────────
 type AnimPhase  = 'idle' | 'approaching' | 'preparing' | 'acting' | 'reacting';
 type SimPhase   = 'idle' | 'playing' | 'warning' | 'failed' | 'safe';
-type SpeedOpt   = 0.5 | 1 | 2;
+type SpeedOpt        = 0.5 | 1 | 2;
+type ReplaySpeedOpt  = 0.5 | 1 | 2 | 4;
+
+/** Base ms per replay frame at 1× speed.  Tick = REPLAY_TICK_MS / replaySpeed. */
+const REPLAY_TICK_MS = 100;
 
 /** Progressive failure sequence state. */
 interface FailSeqState {
@@ -1770,6 +1778,17 @@ export default function TestTab({ towerState }: TestTabProps) {
   const intervalRef  = useRef<number | null>(null);
   const failTimerRef = useRef<number | null>(null);
 
+  // ── Replay recording — held in a ref so frame pushes never trigger re-renders ─
+  const recordingRef         = useRef<ReplayRecording | null>(null);
+  const [hasRecording,   setHasRecording]   = useState(false);
+
+  // ── Replay playback state ────────────────────────────────────────────────────
+  const [replayMode,     setReplayMode]     = useState(false);
+  const [replayFrameIdx, setReplayFrameIdx] = useState(0);
+  const [replayPlaying,  setReplayPlaying]  = useState(false);
+  const [replaySpeed,    setReplaySpeed]    = useState<ReplaySpeedOpt>(1);
+  const replayIntervalRef = useRef<number | null>(null);
+
   // Companion doll — CSS right% target for smooth walk animation
   const [dollRightPct, setDollRightPct] = useState(3);
 
@@ -1821,6 +1840,31 @@ export default function TestTab({ towerState }: TestTabProps) {
     const loaded = applyLoadActors(baseTower, scaledActors);
     const result = solve(loaded);
     setLiveResult(result);
+
+    // ── Record frame when playing OR on the terminal ramp=1 frame ──────────────
+    // Mechanism frames ARE recorded so the collapse moment is replayable.
+    //
+    // WHY the ramp=1 guard is needed:
+    //   On the last animation tick, the loop sets ramp=1 AND setIsPlaying(false)
+    //   in one React batch.  When this useEffect fires, isPlaying is already false,
+    //   so without the ramp guard the final 100%-load solver result is never recorded.
+    //   The guard `ramp >= 1 && recordingRef.current` captures exactly that terminal
+    //   frame (an existing recording must be active — we never start a fresh recording
+    //   for a stopped simulation).
+    const isTerminalFrame =
+      !isPlaying && ramp >= 1 && !!recordingRef.current && !replayMode;
+    if (isPlaying || isTerminalFrame) {
+      if (!recordingRef.current) {
+        recordingRef.current = createRecording();
+      }
+      // Pass the local scaledActors (already computed for the solve) so the snapshot
+      // stores the exact actor state at this frame — immutable from any post-run edits.
+      recordFrame(recordingRef.current, ramp, simTime, result, scaledActors);
+      // Activate Replay button as soon as the first frame is stored
+      if (recordingRef.current.frames.length === 1) {
+        setHasRecording(true);
+      }
+    }
 
     if (ramp === 0 || !isPlaying) {
       setPhase(p => (p === 'failed' || p === 'safe' ? p : 'idle'));
@@ -1973,6 +2017,39 @@ export default function TestTab({ towerState }: TestTabProps) {
     }
   }, [failSeq]);
 
+  // ── Enable Replay button whenever we have at least a few frames ─────────────
+  // (Also fires when pausing mid-run so the button appears immediately.)
+  useEffect(() => {
+    if (!hasRecording && recordingRef.current && recordingRef.current.frames.length > 0) {
+      setHasRecording(true);
+    }
+  }, [hasRecording]);
+
+  // ── Replay playback loop ─────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!replayPlaying || !replayMode) {
+      if (replayIntervalRef.current) clearInterval(replayIntervalRef.current);
+      replayIntervalRef.current = null;
+      return;
+    }
+    const totalFrames = recordingRef.current?.frames.length ?? 0;
+    if (totalFrames === 0) { setReplayPlaying(false); return; }
+
+    const tickMs = REPLAY_TICK_MS / replaySpeed;
+    replayIntervalRef.current = window.setInterval(() => {
+      setReplayFrameIdx(i => {
+        const next = i + 1;
+        if (next >= totalFrames) {
+          setReplayPlaying(false);
+          return totalFrames - 1;
+        }
+        return next;
+      });
+    }, tickMs);
+
+    return () => { if (replayIntervalRef.current) clearInterval(replayIntervalRef.current); };
+  }, [replayPlaying, replayMode, replaySpeed]);
+
   // ── Handlers ────────────────────────────────────────────────────────────────
   const handlePlay = useCallback(() => {
     if (phase !== 'failed' && phase !== 'safe') setIsPlaying(true);
@@ -2005,11 +2082,18 @@ export default function TestTab({ towerState }: TestTabProps) {
   }, [phase]);
 
   const handleReset = useCallback(() => {
-    if (intervalRef.current) clearInterval(intervalRef.current);
-    if (failTimerRef.current) clearTimeout(failTimerRef.current);
+    if (intervalRef.current)      clearInterval(intervalRef.current);
+    if (failTimerRef.current)     clearTimeout(failTimerRef.current);
+    if (replayIntervalRef.current) clearInterval(replayIntervalRef.current);
     setIsPlaying(false); setRamp(0); setSimTime(0);
     setPhase('idle'); setLiveResult(null); setFailureResult(null);
     setFailSeq(null); setShowFailureCard(false); setSelectedMemberId(null);
+    // Clear recording so the next run starts fresh
+    recordingRef.current = null;
+    setHasRecording(false);
+    setReplayMode(false);
+    setReplayFrameIdx(0);
+    setReplayPlaying(false);
     // Reset also deactivates all actors so the simulation starts from a clean state
     setActors(prev => prev.map(a => ({ ...a, active: false })));
   }, []);
@@ -2038,57 +2122,96 @@ export default function TestTab({ towerState }: TestTabProps) {
   }, []);
 
   // ── Derived display values ──────────────────────────────────────────────────
-  const displayResult = failSeq?.cascadeResult ?? liveResult;
+  // In replay mode: use the recorded snapshot result at the current replay frame.
+  const replaySnapshot: FrameSnapshot | null =
+    (replayMode && recordingRef.current && recordingRef.current.frames.length > 0)
+      ? getSnapshot(recordingRef.current, replayFrameIdx)
+      : null;
+
+  // All replay-driven values — override live state while replay is active so that
+  // actor positions, force overlays, doll state, and the phase banner all reflect
+  // the recorded frame rather than the live (post-run) state.
+  const effectiveRamp    = replaySnapshot?.ramp    ?? ramp;
+  const effectiveSimTime = replaySnapshot?.simTime ?? simTime;
+  const displayResult    = replaySnapshot?.result ?? (failSeq?.cascadeResult ?? liveResult);
+
+  // In replay mode use the STORED snapshot actors rather than recomputing from the
+  // current (mutable) actors state.  This guarantees that wind arrows, force overlays,
+  // sprites, and the load summary all reflect the recorded frame even if the user
+  // edits or clears loads after the run.
+  const replayDisplayActors = (replayMode && replaySnapshot)
+    ? replaySnapshot.scaledActors
+    : displayActors;
+
+  // Derive the sim phase from the snapshot result so the phase banner and doll
+  // pose reflect the replay frame — not the live finished phase.
+  const effectivePhase: SimPhase = replayMode && replaySnapshot
+    ? (() => {
+        const r = replaySnapshot.result;
+        if (r.isMechanism || r.safetyFactor < 1) return 'failed';
+        const maxU = Object.values(r.members).reduce(
+          (mx, mr) => Math.max(mx, mr.utilization), 0);
+        if (maxU >= 0.8) return 'warning';
+        if (effectiveRamp > 0) return 'playing';
+        return 'idle';
+      })()
+    : phase;
   const maxUtil = displayResult && !displayResult.isMechanism
     ? Object.values(displayResult.members).reduce((mx, r) => Math.max(mx, r.utilization), 0) : 0;
   const maxAxial = displayResult && !displayResult.isMechanism
     ? Math.max(...Object.values(displayResult.members).map(r => Math.abs(r.axialForce)), 0.001) : 0.001;
   const trueMmDisp = (displayResult?.maxDisplacement ?? 0) * 1000;
 
-  // Doll pose — full canonical set across all 11 poses
-  const hasLightning  = actors.some(a => a.kind === 'lightning'  && a.active);
-  const hasEarthquake = actors.some(a => a.kind === 'earthquake' && a.active);
+  // Doll pose — full canonical set across all 11 poses.
+  // Uses effectiveRamp and effectivePhase so replay frames show the correct pose.
+  // hasLightning/hasEarthquake read from replayDisplayActors in replay mode so the
+  // doll's shelter/balance animation reflects the recorded frame, not the live actor config.
+  const hasLightning  = replayDisplayActors.some(a => a.kind === 'lightning'  && a.active);
+  const hasEarthquake = replayDisplayActors.some(a => a.kind === 'earthquake' && a.active);
   let dollPose: DollPose = 'standing';
-  if      (hasLightning)                              dollPose = 'sheltering-lightning';
-  else if (hasEarthquake && ramp > 0.05)              dollPose = 'balancing-earthquake';
-  else if (failSeq?.outcome === 'collapsed')          dollPose = 'laughing-collapse';
-  else if (failSeq?.outcome === 'damaged_stable')     dollPose = 'surprised';
-  else if (phase === 'failed')                        dollPose = 'surprised';
-  else if (phase === 'safe' && ramp >= 1)             dollPose = 'celebrating';
-  else if (phase === 'warning' || maxUtil >= 0.8)     dollPose = 'warning';
-  else if (isPlaying && ramp < 0.4)                  dollPose = 'inspecting';
-  else if (isPlaying)                                 dollPose = 'calculating';
+  if      (hasLightning)                                        dollPose = 'sheltering-lightning';
+  else if (hasEarthquake && effectiveRamp > 0.05)               dollPose = 'balancing-earthquake';
+  else if (failSeq?.outcome === 'collapsed' && !replayMode)     dollPose = 'laughing-collapse';
+  else if (failSeq?.outcome === 'damaged_stable' && !replayMode) dollPose = 'surprised';
+  else if (effectivePhase === 'failed')                         dollPose = 'surprised';
+  else if (effectivePhase === 'safe' && effectiveRamp >= 1)     dollPose = 'celebrating';
+  else if (effectivePhase === 'warning' || maxUtil >= 0.8)      dollPose = 'warning';
+  else if ((isPlaying || replayMode) && effectiveRamp < 0.4)   dollPose = 'inspecting';
+  else if (isPlaying || replayMode)                             dollPose = 'calculating';
 
-  // Doll speech bubble text
+  // Doll speech bubble text — uses effectivePhase/effectiveRamp in replay mode
   const dollSpeech: string | null = (() => {
-    if (failSeq?.outcome === 'collapsed')           return '😂 Ha ha!';
-    if (failSeq?.outcome === 'damaged_stable')      return '😮 Close one!';
-    if (phase === 'failed')                         return '😮 Oh no!';
-    if (phase === 'safe')                           return '🏆 Amazing!';
-    if (phase === 'warning')                        return '⚠️ Careful!';
-    if (hasLightning)                               return '⚡ Duck!';
-    if (hasEarthquake && ramp > 0.05)               return '🌊 Hold on!';
-    if (isPlaying && ramp < 0.45)                  return '🔍 Testing...';
-    if (isPlaying)                                  return '🧮 The maths!';
-    if (!actors.some(a => a.active))               return '🔧 Add a test!';
+    if (!replayMode && failSeq?.outcome === 'collapsed')   return '😂 Ha ha!';
+    if (!replayMode && failSeq?.outcome === 'damaged_stable') return '😮 Close one!';
+    if (effectivePhase === 'failed')                       return '😮 Oh no!';
+    if (effectivePhase === 'safe')                         return '🏆 Amazing!';
+    if (effectivePhase === 'warning')                      return '⚠️ Careful!';
+    if (hasLightning)                                      return '⚡ Duck!';
+    if (hasEarthquake && effectiveRamp > 0.05)             return '🌊 Hold on!';
+    if ((isPlaying || replayMode) && effectiveRamp < 0.45) return '🔍 Testing...';
+    if (isPlaying || replayMode)                           return '🧮 The maths!';
+    if (!replayDisplayActors.some(a => a.active))          return '🔧 Add a test!';
     return null;
   })();
 
-  // Phase banner
+  // Phase banner — uses effectivePhase/effectiveRamp so replay frames show the
+  // correct banner (e.g. "Loading… 32%" when scrubbed to an early frame)
   const phaseBanner = (() => {
     if (!hasStructure) return null;
+    if (replayMode)
+      return { bg: 'bg-violet-50 border-violet-300', icon: '🎬', text: `Replay — Load ${(effectiveRamp * 100).toFixed(0)}%` };
     if (failSeq?.outcome === 'collapsed')
       return { bg: 'bg-red-200 border-red-400', icon: '🏚️', text: 'Collapse! All members failed.' };
     if (failSeq?.outcome === 'damaged_stable')
       return { bg: 'bg-amber-100 border-amber-300', icon: '🩹', text: 'Damaged but standing — some members failed.' };
-    if (phase === 'failed')
+    if (effectivePhase === 'failed')
       return { bg: 'bg-red-100 border-red-300', icon: '💥', text: `Failure! ${displayResult?.failureReason ?? 'Member exceeded capacity.'}` };
-    if (phase === 'safe')
+    if (effectivePhase === 'safe')
       return { bg: 'bg-green-100 border-green-300', icon: '🏆', text: `Standing strong! SF = ${displayResult?.safetyFactor.toFixed(2) ?? '--'}` };
-    if (phase === 'warning')
+    if (effectivePhase === 'warning')
       return { bg: 'bg-orange-100 border-orange-300', icon: '⚠️', text: 'High stress! Close to failure.' };
-    if (phase === 'playing')
-      return { bg: 'bg-blue-50 border-blue-200', icon: '🔬', text: `Loading... ${(ramp * 100).toFixed(0)}%` };
+    if (effectivePhase === 'playing')
+      return { bg: 'bg-blue-50 border-blue-200', icon: '🔬', text: `Loading... ${(effectiveRamp * 100).toFixed(0)}%` };
     return null;
   })();
 
@@ -2141,7 +2264,7 @@ export default function TestTab({ towerState }: TestTabProps) {
           Clear Loads
         </button>
 
-        {/* Speed control */}
+        {/* Speed control (live simulation) */}
         <div className="flex items-center gap-0.5 ml-1">
           {([0.5, 1, 2] as SpeedOpt[]).map(s => (
             <button key={s} onClick={() => setSpeed(s)}
@@ -2182,19 +2305,157 @@ export default function TestTab({ towerState }: TestTabProps) {
           className="px-2.5 py-1.5 rounded-lg bg-red-500 text-white font-bold text-sm disabled:opacity-40 hover:bg-red-600 transition">
           {failureSearching ? 'Searching...' : 'Find Failure'}
         </button>
+
+        {/* ── Replay controls ── enter/exit replay mode ── */}
+        {hasRecording && !replayMode && (
+          <button
+            onClick={() => {
+              // Stop the live simulation first so recording and playback never race.
+              // setIsPlaying(false) triggers the animation-loop cleanup via its useEffect.
+              setIsPlaying(false);
+              setReplayMode(true);
+              setReplayFrameIdx(0);
+              setReplayPlaying(false);
+              setSelectedMemberId(null);
+            }}
+            className="px-2.5 py-1.5 rounded-lg bg-violet-500 text-white font-bold text-sm hover:bg-violet-600 transition"
+            data-testid="replay-button"
+            title="Watch the recorded test run frame by frame">
+            🎬 Replay
+          </button>
+        )}
+        {replayMode && (
+          <button
+            onClick={() => { setReplayMode(false); setReplayPlaying(false); setSelectedMemberId(null); }}
+            className="px-2.5 py-1.5 rounded-lg bg-violet-200 text-violet-800 font-bold text-sm hover:bg-violet-300 transition"
+            title="Return to live simulation view">
+            ← Live
+          </button>
+        )}
       </div>
 
-      {/* ── Load scrubber ── */}
-      <div className="flex items-center gap-2">
-        <span className="text-xs text-gray-400 w-14 shrink-0">Load {(ramp * 100).toFixed(0)}%</span>
-        <input type="range" min={0} max={100} step={1}
-          value={Math.round(ramp * 100)}
-          onChange={handleScrub}
-          className="flex-1 accent-primary h-2" />
-        <span className="text-xs text-gray-400 w-16 text-right">
-          {trueMmDisp > 0 ? `${trueMmDisp.toFixed(1)}mm (${dispMag}x)` : '--'}
-        </span>
-      </div>
+      {/* ── Load scrubber (live mode only) ── */}
+      {!replayMode && (
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-gray-400 w-14 shrink-0">Load {(ramp * 100).toFixed(0)}%</span>
+          <input type="range" min={0} max={100} step={1}
+            value={Math.round(ramp * 100)}
+            onChange={handleScrub}
+            className="flex-1 accent-primary h-2" />
+          <span className="text-xs text-gray-400 w-16 text-right">
+            {trueMmDisp > 0 ? `${trueMmDisp.toFixed(1)}mm (${dispMag}x)` : '--'}
+          </span>
+        </div>
+      )}
+
+      {/* ── Replay controls panel — shown when replayMode is active ── */}
+      {replayMode && recordingRef.current && recordingRef.current.frames.length > 0 && (() => {
+        const rec   = recordingRef.current!;
+        const total = rec.frames.length;
+        const snap  = rec.frames[Math.min(replayFrameIdx, total - 1)];
+        const failPct = rec.firstFailureFrameIdx !== null
+          ? (rec.firstFailureFrameIdx / Math.max(1, total - 1)) * 100
+          : null;
+        return (
+          <div className="bg-violet-50 rounded-xl border border-violet-200 p-2 space-y-1.5"
+            data-testid="replay-controls">
+
+            {/* Replay toolbar row */}
+            <div className="flex items-center gap-1 flex-wrap">
+              <span className="text-xs font-bold text-violet-700 mr-0.5">🎬 Replay</span>
+
+              {/* Restart */}
+              <button
+                onClick={() => { setReplayFrameIdx(0); setReplayPlaying(false); }}
+                disabled={replayFrameIdx === 0}
+                aria-label="Restart replay from beginning"
+                className="px-2 py-1 rounded bg-violet-100 text-violet-700 text-xs font-bold disabled:opacity-40 hover:bg-violet-200">
+                ⏮ Restart
+              </button>
+
+              {/* Step back */}
+              <button
+                onClick={() => { setReplayPlaying(false); setReplayFrameIdx(i => Math.max(0, i - 1)); }}
+                disabled={replayFrameIdx === 0}
+                aria-label="Step replay backward one frame"
+                className="px-2 py-1 rounded bg-violet-100 text-violet-700 text-xs font-bold disabled:opacity-40 hover:bg-violet-200">
+                ◀ Step
+              </button>
+
+              {/* Play / Pause */}
+              <button
+                onClick={() => setReplayPlaying(p => !p)}
+                aria-label={replayPlaying ? 'Pause replay' : 'Play replay'}
+                className="px-2 py-1 rounded bg-violet-500 text-white text-xs font-bold hover:bg-violet-600">
+                {replayPlaying ? '⏸ Pause' : '▶ Play'}
+              </button>
+
+              {/* Step forward */}
+              <button
+                onClick={() => { setReplayPlaying(false); setReplayFrameIdx(i => Math.min(total - 1, i + 1)); }}
+                disabled={replayFrameIdx >= total - 1}
+                aria-label="Step replay forward one frame"
+                className="px-2 py-1 rounded bg-violet-100 text-violet-700 text-xs font-bold disabled:opacity-40 hover:bg-violet-200">
+                Step ▶
+              </button>
+
+              {/* Speed selector (0.5×, 1×, 2×, 4×) */}
+              <div className="flex items-center gap-0.5 ml-1">
+                {([0.5, 1, 2, 4] as ReplaySpeedOpt[]).map(s => (
+                  <button key={s} onClick={() => setReplaySpeed(s)}
+                    aria-label={`Set replay speed to ${s}×`}
+                    className={`px-1.5 py-1 rounded text-[10px] font-bold transition ${
+                      replaySpeed === s
+                        ? 'bg-violet-500 text-white'
+                        : 'bg-violet-100 text-violet-700 hover:bg-violet-200'}`}>
+                    {s === 0.5 ? '½×' : `${s}×`}
+                  </button>
+                ))}
+              </div>
+
+              {/* Frame counter */}
+              <span className="text-[10px] text-violet-500 ml-auto whitespace-nowrap">
+                Frame {replayFrameIdx + 1}/{total}
+                {snap ? ` · Load ${(snap.ramp * 100).toFixed(0)}%` : ''}
+              </span>
+            </div>
+
+            {/* Replay timeline scrubber with first-failure marker */}
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] text-violet-500 w-6 shrink-0 text-right">0%</span>
+              <div className="relative flex-1">
+                <input
+                  type="range" min={0} max={Math.max(0, total - 1)} step={1}
+                  value={replayFrameIdx}
+                  onChange={e => { setReplayPlaying(false); setReplayFrameIdx(Number(e.target.value)); }}
+                  className="w-full accent-violet-500 h-2"
+                  aria-label="Replay timeline scrubber"
+                  data-testid="replay-scrubber"
+                />
+                {/* Red vertical tick at first-failure frame */}
+                {failPct !== null && (
+                  <div
+                    data-testid="replay-failure-marker"
+                    title={`First failure at ${failPct.toFixed(0)}% load`}
+                    style={{ left: `calc(${failPct}% * 0.92 + 4%)`, transform: 'translateX(-50%)' }}
+                    className="absolute top-0 pointer-events-none flex flex-col items-center -mt-1">
+                    <div className="w-0.5 h-4 bg-red-500" />
+                    <div className="text-[7px] text-red-600 font-bold">💥</div>
+                  </div>
+                )}
+              </div>
+              <span className="text-[10px] text-violet-500 w-8 shrink-0">100%</span>
+            </div>
+
+            {/* Hint */}
+            {!selectedMemberId && (
+              <div className="text-[9px] text-violet-400 italic">
+                Click any member to inspect its force, stress, and equations at this frame.
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ── Disp mag control ── */}
       <div className="flex items-center gap-2">
@@ -2227,8 +2488,8 @@ export default function TestTab({ towerState }: TestTabProps) {
           } : null)} />
       )}
 
-      {/* ── Member detail panel (Stress Vision or X-Ray) ── */}
-      {(stressVision || xRayMode) && selectedMemberId && (
+      {/* ── Member detail panel (Stress Vision, X-Ray, or Replay) ── */}
+      {(stressVision || xRayMode || replayMode) && selectedMemberId && (
         <MemberDetailPanel
           memberId={selectedMemberId}
           state={failSeq?.cascadeTower ?? towerState}
@@ -2236,7 +2497,7 @@ export default function TestTab({ towerState }: TestTabProps) {
           onClose={() => setSelectedMemberId(null)}
         />
       )}
-      {xRayMode && !selectedMemberId && displayResult && !displayResult.isMechanism && (
+      {xRayMode && !selectedMemberId && displayResult && !displayResult.isMechanism && !replayMode && (
         <div className="text-[10px] text-cyan-600 italic px-1">
           🔬 X-Ray active — click any member to inspect stress equations
         </div>
@@ -2293,18 +2554,19 @@ export default function TestTab({ towerState }: TestTabProps) {
               </filter>
             </defs>
 
-            {/* Lightning bolt — pre-scaled actor: correct time-cycled targetMemberIndex
-                and intensity-amplified damageFraction match what the solver applies */}
-            {displayActors.some(a => a.kind === 'lightning' && a.active) && (
+            {/* Lightning bolt — uses replayDisplayActors in replay so position/damage
+                matches the recorded frame, not the post-run live state */}
+            {replayDisplayActors.some(a => a.kind === 'lightning' && a.active) && (
               <LightningBolt
-                actor={displayActors.find(a => a.kind === 'lightning')!}
-                state={towerState} ramp={ramp} simTime={simTime} />
+                actor={replayDisplayActors.find(a => a.kind === 'lightning')!}
+                state={towerState} ramp={effectiveRamp} simTime={effectiveSimTime} />
             )}
 
-            {/* Earthquake shake wrapper — pre-scaled actor so shaking stops after durationFrac */}
+            {/* Earthquake shake wrapper — uses replayDisplayActors so shaking stops at the
+                recorded durationFrac boundary rather than the live actor setting */}
             <EarthquakeShake
-              actor={displayActors.find(a => a.kind === 'earthquake' && a.active)}
-              simTime={simTime} rawRamp={ramp}>
+              actor={replayDisplayActors.find(a => a.kind === 'earthquake' && a.active)}
+              simTime={effectiveSimTime} rawRamp={effectiveRamp}>
 
               {/* Support triangles */}
               {towerState.supports.map(sp => {
@@ -2327,14 +2589,17 @@ export default function TestTab({ towerState }: TestTabProps) {
               {activeMembers.map(m => {
                 const displayTower = failSeq?.cascadeTower ?? towerState;
                 const cascadeMember = displayTower.members.find(cm => cm.id === m.id);
-                // Member may be detached in cascade state
-                const isDetached = cascadeMember ? !cascadeMember.active : false;
+                // Member may be detached in cascade state — but never hide members during replay
+                // (the snapshot result already encodes who was alive at that frame).
+                const isDetached = !replayMode && (cascadeMember ? !cascadeMember.active : false);
                 const svgA = deformedSVG(m.nodeAId, towerState, displayResult, dispMag);
                 const svgB = deformedSVG(m.nodeBId, towerState, displayResult, dispMag);
                 const mr = displayResult?.members[m.id];
                 const util = mr?.utilization ?? 0;
-                const isInSeq = failSeq?.activeId === m.id;
-                const isAllFailed = failSeq?.allFailedIds.includes(m.id) ?? false;
+                // Suppress cascade-failure animations during replay — the snapshot result drives
+                // member colour and deformation instead of the live failure-sequence state.
+                const isInSeq     = !replayMode && (failSeq?.activeId === m.id);
+                const isAllFailed = !replayMode && (failSeq?.allFailedIds.includes(m.id) ?? false);
 
                 // Determine member color
                 let stroke: string;
@@ -2375,8 +2640,8 @@ export default function TestTab({ towerState }: TestTabProps) {
                 const strokeW = m.kind === 'column' ? 8 : m.kind === 'beam' ? 6 : 4;
                 const opacity = isDetached ? 0 : (isAllFailed && !isInSeq) ? 0.15 : 1;
 
-                // Click handler active in Stress Vision or X-Ray mode
-                const clickable = stressVision || xRayMode;
+                // Click handler active in Stress Vision, X-Ray, or Replay mode
+                const clickable = stressVision || xRayMode || replayMode;
 
                 // Material-specific CSS failure animation class (all six material IDs covered)
                 const failAnimClass = isInSeq && failSeq && failSeq.stage >= 2
@@ -2400,8 +2665,8 @@ export default function TestTab({ towerState }: TestTabProps) {
                       stroke={stroke} strokeWidth={strokeW} strokeLinecap="round" opacity={opacity}
                       style={{ transition: 'stroke 0.45s ease, opacity 0.4s ease' }} />
 
-                    {/* Highlight selected member */}
-                    {selectedMemberId === m.id && (stressVision || xRayMode) && (
+                    {/* Highlight selected member — active in Stress Vision, X-Ray, and Replay mode */}
+                    {selectedMemberId === m.id && (stressVision || xRayMode || replayMode) && (
                       <line x1={svgA.x} y1={svgA.y} x2={svgB.x} y2={svgB.y}
                         stroke="#fff" strokeWidth={2} strokeLinecap="round"
                         strokeDasharray="4,3" opacity={0.9} />
@@ -2459,15 +2724,22 @@ export default function TestTab({ towerState }: TestTabProps) {
                 state={towerState} result={displayResult} />
             )}
 
-            {/* Per-floor wind and roof-gust arrows — visible in X-Ray or Load Path mode only */}
+            {/* Per-floor wind and roof-gust arrows — visible in X-Ray or Load Path mode only.
+                Both actors and scaledActors come from the snapshot in replay mode so the gust
+                label and arrow magnitudes reflect the recorded frame, not the live actor config. */}
             {(xRayMode || loadPath) && (
-              <WindFloorArrows actors={actors} scaledActors={displayActors} state={towerState} ramp={ramp} />
+              <WindFloorArrows
+                actors={replayDisplayActors}
+                scaledActors={replayDisplayActors}
+                state={towerState}
+                ramp={effectiveRamp} />
             )}
 
-            {/* Vertical force arrows — visible in X-Ray or Load Path mode only */}
+            {/* Vertical force arrows — visible in X-Ray or Load Path mode only.
+                Uses replayDisplayActors so arrow magnitudes match the snapshot. */}
             {(xRayMode || loadPath) && hasStructure && displayResult && !displayResult.isMechanism && (() => {
               const arrows: ReactNode[] = [];
-              const allLV = displayActors.flatMap(a => computeActorLoads(towerState, a));
+              const allLV = replayDisplayActors.flatMap(a => computeActorLoads(towerState, a));
               towerState.nodes.forEach(node => {
                 const p = modelToSVG(node.pos);
                 const fy = allLV.filter(lv => lv.nodeId === node.id).reduce((s, lv) => s + lv.fy, 0);
@@ -2484,34 +2756,37 @@ export default function TestTab({ towerState }: TestTabProps) {
               return arrows;
             })()}
 
-            {/* Banana stacks — uses pre-scaled actor from displayActors for visual/solver consistency */}
-            {displayActors.filter(a => a.kind === 'banana' && a.active).map(a => (
+            {/* Banana stacks — uses replayDisplayActors so position/count match the recorded frame */}
+            {replayDisplayActors.filter(a => a.kind === 'banana' && a.active).map(a => (
               <BananaStack key="banana" actor={a} state={towerState}
-                isCollapsed={phase === 'failed'} reducedMotion={reducedMotion} />
+                isCollapsed={effectivePhase === 'failed'} reducedMotion={reducedMotion} />
             ))}
 
-            {/* Elephant entry — uses pre-scaled actor from displayActors for visual/solver consistency */}
-            {displayActors.filter(a => a.kind === 'elephant' && a.active).map(a => (
-              <ElephantEntry key="elephant" actor={a} state={towerState} ramp={ramp}
-                simTime={simTime} simPhase={phase} reducedMotion={reducedMotion} />
+            {/* Elephant entry — uses replayDisplayActors; ramp/simTime/simPhase from snapshot */}
+            {replayDisplayActors.filter(a => a.kind === 'elephant' && a.active).map(a => (
+              <ElephantEntry key="elephant" actor={a} state={towerState} ramp={effectiveRamp}
+                simTime={effectiveSimTime} simPhase={effectivePhase} reducedMotion={reducedMotion} />
             ))}
 
-            {/* Wolf sprite */}
-            {actors.filter(a => a.kind === 'wolf' && a.active).map(a => (
-              <WolfSprite key="wolf" actor={a} simTime={simTime} ramp={ramp}
-                simPhase={phase} reducedMotion={reducedMotion} soundEnabled={soundEnabled} />
+            {/* Wolf sprite — uses replayDisplayActors in replay mode (snapshot actors) so the
+                wolf's magnitude/gusting state matches the recorded frame and is immutable from
+                post-run actor edits; falls back to raw actors in live mode (existing behaviour) */}
+            {(replayMode ? replayDisplayActors : actors).filter(a => a.kind === 'wolf' && a.active).map(a => (
+              <WolfSprite key="wolf" actor={a} simTime={effectiveSimTime} ramp={effectiveRamp}
+                simPhase={effectivePhase} reducedMotion={reducedMotion} soundEnabled={soundEnabled} />
             ))}
 
-            {/* Monkey sprite — uses pre-scaled actor from displayActors for force label consistency */}
-            {displayActors.filter(a => a.kind === 'monkey' && a.active).map(a => (
-              <MonkeySprite key="monkey" actor={a} state={towerState} simTime={simTime}
-                ramp={ramp} simPhase={phase} isCollapsed={phase === 'failed'}
+            {/* Monkey sprite — uses replayDisplayActors and snapshot time/ramp/phase */}
+            {replayDisplayActors.filter(a => a.kind === 'monkey' && a.active).map(a => (
+              <MonkeySprite key="monkey" actor={a} state={towerState} simTime={effectiveSimTime}
+                ramp={effectiveRamp} simPhase={effectivePhase} isCollapsed={effectivePhase === 'failed'}
                 reducedMotion={reducedMotion} />
             ))}
 
-            {/* Earthquake ground waves — driven from displayActors so they stop after durationFrac */}
-            {displayActors.some(a => a.kind === 'earthquake' && a.active && a.magnitude > 0) && isPlaying && !reducedMotion && (
-              <text x={CANVAS_W / 2 + Math.sin(simTime * 12) * 3} y={GROUND_SVG_Y + 14}
+            {/* Earthquake ground waves — driven from replayDisplayActors; suppressed during replay
+                since isPlaying is false and we don't want to re-animate a static frame */}
+            {replayDisplayActors.some(a => a.kind === 'earthquake' && a.active && a.magnitude > 0) && isPlaying && !reducedMotion && (
+              <text x={CANVAS_W / 2 + Math.sin(effectiveSimTime * 12) * 3} y={GROUND_SVG_Y + 14}
                 textAnchor="middle" fontSize="11" fill="#7a6040" fontFamily="Space Mono,monospace">
                 ~~~~~~~~~~~~~~~~~~~~~
               </text>
@@ -2572,10 +2847,11 @@ export default function TestTab({ towerState }: TestTabProps) {
         <div className="flex flex-col items-center gap-2 min-w-[88px]">
           <DollAvatar doll={getState().dolls[getState().activeDollIndex]} showPose={dollPose} size={48} />
           <div className={`text-xs font-bold text-center px-1 py-0.5 rounded ${
-            phase === 'failed' ? 'text-red-600' : phase === 'safe' ? 'text-green-600' :
-            phase === 'warning' ? 'text-orange-600' : 'text-gray-500'}`}>
-            {phase === 'idle' ? 'Ready' : phase === 'playing' ? 'Testing...' :
-             phase === 'warning' ? 'Watch out!' : phase === 'failed' ? 'Failed!' : 'Safe!'}
+            effectivePhase === 'failed' ? 'text-red-600' : effectivePhase === 'safe' ? 'text-green-600' :
+            effectivePhase === 'warning' ? 'text-orange-600' : 'text-gray-500'}`}>
+            {replayMode ? '🎬 Replay' :
+             effectivePhase === 'idle' ? 'Ready' : effectivePhase === 'playing' ? 'Testing...' :
+             effectivePhase === 'warning' ? 'Watch out!' : effectivePhase === 'failed' ? 'Failed!' : 'Safe!'}
           </div>
 
           {displayResult && !displayResult.isMechanism && (
@@ -2611,10 +2887,11 @@ export default function TestTab({ towerState }: TestTabProps) {
             <div className="text-xs text-red-600 font-bold text-center">Mechanism!</div>
           )}
 
-          {/* Active load summary — uses displayActors (pre-scaled) to match solver */}
-          {actors.some(a => a.active) && ramp > 0 && (
+          {/* Active load summary — visibility and magnitudes both use replayDisplayActors
+              so clearing/editing actors after a run does not corrupt the replay panel */}
+          {replayDisplayActors.some(a => a.active) && effectiveRamp > 0 && (
             <div className="text-[9px] text-gray-400 text-center mt-1 space-y-0.5">
-              {displayActors.filter(a => a.active && a.magnitude > 0).map(a => {
+              {replayDisplayActors.filter(a => a.active && a.magnitude > 0).map(a => {
                 const meta = ACTOR_META[a.kind];
                 const loads = computeActorLoads(towerState, a); // magnitude already scaled
                 const totalF = loads.reduce((s, lv) => s + Math.sqrt(lv.fx ** 2 + lv.fy ** 2), 0);
