@@ -3,7 +3,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { useAppState, updatePreferences } from '@/lib/stateStore';
-import DollAvatar from './DollAvatar';
+import DollAvatar, { type DollPose } from './DollAvatar';
 import LearningLensSelector from './LearningLensSelector';
 
 interface ProjectShellProps {
@@ -18,7 +18,7 @@ interface ProjectShellProps {
   safetyFactor?: number;
   cost?: number;
   score?: number;
-  dollPose?: 'idle' | 'wave' | 'celebrate' | 'inspect' | 'measuring';
+  dollPose?: DollPose;
 }
 
 export default function ProjectShell({

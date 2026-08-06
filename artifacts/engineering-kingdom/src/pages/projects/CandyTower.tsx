@@ -10,6 +10,7 @@ import { useTowerState } from '@/lib/hooks/useTowerState';
 import { DEMO_STATES } from '@/lib/candyTowerDemoStates';
 import { solve, applyWindLoad } from '@/lib/engines/trussEngine';
 import type { SolverResult } from '@/lib/engines/towerModel';
+import type { DollPose } from '@/components/DollAvatar';
 
 /**
  * Returns a pre-built demo tower when ?demo=N is present in the URL.
@@ -70,17 +71,20 @@ export default function CandyTower() {
     : 0;
 
   /**
-   * Doll pose logic:
-   *   - mechanism or SF < 1    → wave (alarmed)
-   *   - SF ≥ 1.5               → celebrate (arms raised, tower is great!)
-   *   - SF ≥ 1.0               → idle
-   *   - nothing built          → idle
+   * Doll pose logic — full 11-pose set used in the header avatar.
+   *   nothing built   → inspecting
+   *   mechanism       → surprised
+   *   SF < 1          → warning
+   *   SF 1–1.5        → calculating
+   *   SF 1.5–5        → celebrating
+   *   SF ≥ 5          → celebrating (very strong — Candy Queen will love this!)
    */
-  const dollPose = useMemo((): 'idle' | 'wave' | 'celebrate' | 'inspect' | 'measuring' => {
-    if (!solverResult) return 'idle';
-    if (solverResult.isMechanism || safetyFactor < 1) return 'wave';
-    if (safetyFactor >= 1.5) return 'celebrate';
-    return 'idle';
+  const dollPose = useMemo((): DollPose => {
+    if (!solverResult) return 'inspecting';
+    if (solverResult.isMechanism) return 'surprised';
+    if (safetyFactor < 1)   return 'warning';
+    if (safetyFactor >= 1.5) return 'celebrating';
+    return 'calculating';
   }, [solverResult, safetyFactor]);
 
   return (

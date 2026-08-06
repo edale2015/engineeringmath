@@ -182,8 +182,7 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
   const [panMoved, setPanMoved] = useState(false);
 
   // Doll panel — state only; pose computation deferred until after Computed block
-  const DOLL_SIZES = [100, 150, 200, 250] as const;
-  const [dollSize, setDollSize] = useState(100);
+  const [dollSize, setDollSize] = useState(100); // 60–200px (controlled by slider)
   const [briefPose, setBriefPose] = useState<DollPose | null>(null);
   const briefTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Track the most-recently placed member id for the pop-in animation
@@ -206,13 +205,6 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     if (briefTimerRef.current) clearTimeout(briefTimerRef.current);
     if (justPlacedTimerRef.current) clearTimeout(justPlacedTimerRef.current);
   }, []);
-
-  function cycleDollSize() {
-    setDollSize(s => {
-      const idx = DOLL_SIZES.indexOf(s as typeof DOLL_SIZES[number]);
-      return DOLL_SIZES[(idx + 1) % DOLL_SIZES.length];
-    });
-  }
 
   // Computed
   const cost = useMemo(() => totalCost(state), [state]);
@@ -250,6 +242,48 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
   }, [mode, errMsg, unstable, solverResult]);
 
   const currentDollPose: DollPose = briefPose ?? baseDollPose;
+
+  // ── Companion doll canvas-walk position ──────────────────────────────
+  // `right` % of the canvas div — higher value moves doll further left
+  const dollCanvasRight = useMemo((): string => {
+    switch (currentDollPose) {
+      case 'carrying-beam':   return '3%';   // right edge — just grabbed a piece
+      case 'placing-member':  return '18%';  // walks toward tower center
+      case 'celebrating':     return '35%';  // near tower center — jumping with joy
+      case 'calculating':     return '5%';   // standing back, thinking
+      case 'warning':         return '20%';  // moved to a "safe distance"
+      case 'surprised':       return '2%';   // ran to far right corner
+      case 'laughing-collapse': return '2%'; // still far right, laughing
+      case 'sheltering-lightning': return '3%'; // huddled at right edge
+      case 'balancing-earthquake': return '12%'; // bracing midway
+      case 'inspecting':      return '10%';  // leaning toward the structure
+      default:                return '4%';   // standing at rest
+    }
+  }, [currentDollPose]);
+
+  // ── Story narrative: doll says something based on build state ────────
+  const dollNarrative = useMemo((): string | null => {
+    const name = activeDoll.name || 'Your engineer';
+    const memberCount = state.members.filter(m => m.active && !m.isGhost).length;
+    if (memberCount === 0) return null; // show mission text when canvas is empty
+    if (currentDollPose === 'laughing-collapse')
+      return `${name} says: Ha! Watch out for falling candy! 😂`;
+    if (currentDollPose === 'surprised')
+      return `${name} says: Uh oh — the tower is wobbly! 😮`;
+    if (currentDollPose === 'celebrating' && solverResult && solverResult.safetyFactor >= 5)
+      return `${name} says: The Candy Queen will love this! ✨`;
+    if (currentDollPose === 'celebrating')
+      return `${name} says: Looking strong! Can we do even better? 🌟`;
+    if (currentDollPose === 'warning')
+      return `${name} says: Careful — this might not hold! ⚠️`;
+    if (currentDollPose === 'placing-member' && memberCount === 1)
+      return `${name} says: Let's see if this will hold! 🔧`;
+    if (currentDollPose === 'placing-member')
+      return `${name} says: Good — keep building! 🍬`;
+    if (currentDollPose === 'calculating')
+      return `${name} says: Running the numbers... 🧮`;
+    return null;
+  }, [currentDollPose, activeDoll.name, state.members, solverResult]);
 
   const selectedMember = mode.kind === 'selected'
     ? state.members.find(m => m.id === mode.memberId) ?? null
@@ -1119,16 +1153,23 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
         </div>
       </div>
 
-      {/* Mission banner — dismissible story intro */}
+      {/* Mission banner — dismissible; updates to echo the doll's reactions */}
       {!missionDismissed && (
         <div
           className="flex items-start gap-3 rounded-xl border-2 border-orange-300 bg-gradient-to-r from-orange-50 to-yellow-50 p-3"
           data-testid="mission-banner"
         >
-          <span className="text-2xl leading-none shrink-0">👑</span>
+          <span className="text-2xl leading-none shrink-0">
+            {dollNarrative ? '💬' : '👑'}
+          </span>
           <p className="flex-1 text-sm font-medium text-orange-900 leading-snug">
-            <span className="font-bold">Mission:</span> The Candy Queen needs a lookout tower, but a giant
-            monkey and the wolf keep testing it. Build a tower that survives while using as little candy as possible.
+            {dollNarrative ?? (
+              <>
+                <span className="font-bold">Mission:</span>{' '}
+                The Candy Queen needs a lookout tower, but a giant monkey and the wolf keep testing it.
+                Build a tower that survives while using as little candy as possible.
+              </>
+            )}
           </p>
           <button
             onClick={dismissMission}
@@ -1188,16 +1229,21 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
             size={dollSize}
             showPose={currentDollPose}
           />
-          {/* Magnify button cycles 100 → 150 → 200 → 250 → 100 */}
-          <button
-            onClick={cycleDollSize}
-            className="rounded-full border border-gray-200 bg-white hover:bg-gray-100 px-2 py-0.5 text-xs text-gray-500 shadow-sm"
-            title={`Doll size: ${dollSize}px — click to zoom`}
-            data-testid="doll-magnify"
-            aria-label={`Magnify doll (currently ${dollSize}%)`}
-          >
-            🔍 {dollSize}%
-          </button>
+          {/* Magnify slider: 60–200px (continuous 1×–3× zoom) */}
+          <div className="flex flex-col items-center gap-0.5" title="Drag to resize your engineer">
+            <label className="text-[10px] text-gray-400 select-none">🔍 {dollSize}px</label>
+            <input
+              type="range"
+              min={60}
+              max={200}
+              step={10}
+              value={dollSize}
+              onChange={e => setDollSize(Number(e.target.value))}
+              className="w-16 accent-orange-400 cursor-pointer"
+              data-testid="doll-magnify"
+              aria-label={`Doll size: ${dollSize}px`}
+            />
+          </div>
           {/* Pose label for accessibility */}
           <span className="text-xs text-gray-400 text-center max-w-[6rem] leading-tight">
             {currentDollPose.replace(/-/g, ' ')}
@@ -1270,28 +1316,36 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
             </defs>
           </svg>
 
-          {/* ── Companion doll overlay — bottom-right of canvas ─────── */}
+          {/* ── Companion doll overlay — walks across the canvas ────── */}
           {(() => {
             const speech: string | null = (() => {
               switch (currentDollPose) {
                 case 'carrying-beam':  return '🍬 Got a beam!';
-                case 'placing-member': return '🔧 Placing...';
-                case 'celebrating':    return '🌟 Looks great!';
-                case 'warning':        return '⚠️ Check this!';
-                case 'surprised':      return '😮 Not stable!';
+                case 'placing-member': return '🔧 Placing!';
+                case 'celebrating':    return '🌟 Amazing!';
+                case 'warning':        return '⚠️ Careful!';
+                case 'surprised':      return '😮 Wobbly!';
                 case 'inspecting':     return '🔍 Hmm...';
-                case 'calculating':    return '🧮 Running maths!';
+                case 'calculating':    return '🧮 Checking...';
+                case 'standing':       return null;
                 default:               return null;
               }
             })();
+            // Walk animation while carrying/placing; idle sway otherwise
             const bobClass =
-              currentDollPose === 'carrying-beam' ? 'doll-walk-bob'
-              : currentDollPose === 'standing'    ? 'doll-idle-sway'
-              : undefined;
+              currentDollPose === 'carrying-beam' || currentDollPose === 'placing-member'
+                ? 'doll-walk-bob'
+                : currentDollPose === 'standing' || currentDollPose === 'inspecting'
+                ? 'doll-idle-sway'
+                : undefined;
             return (
               <div
                 style={{
-                  position: 'absolute', bottom: '5%', right: '3%',
+                  position: 'absolute',
+                  bottom: '5%',
+                  right: dollCanvasRight,
+                  // smooth horizontal walk between positions
+                  transition: 'right 0.8s cubic-bezier(0.25, 0.46, 0.45, 0.94)',
                   display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
                   pointerEvents: 'none', zIndex: 10,
                 }}
