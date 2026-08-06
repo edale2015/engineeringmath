@@ -96,12 +96,24 @@ export function computeMonkeyLoads(
 
 /**
  * Wolf — inhales and exhales a gust distributed over tower height.
- * @param windSpeed  Sustained wind speed in m/s (typical: 10–40 m/s).
+ *
+ * @param windSpeed     Sustained wind speed in m/s (typical: 10–40 m/s).
+ * @param direction     +1 = left-to-right (positive fx), -1 = right-to-left.
+ * @param gustFraction  0 = steady; 0–1 reduces effective load (gusting average ≈ 0.7×).
+ *                      Educational model: a gusting wind averages less force than sustained.
  */
-export function computeWolfLoads(state: TowerState, windSpeed: number): LoadVector[] {
+export function computeWolfLoads(
+  state: TowerState,
+  windSpeed: number,
+  direction: 1 | -1 = 1,
+  gustFraction = 0,
+): LoadVector[] {
   // Simplified drag: F ≈ 0.5 × ρ × v² × A_tributary (ρ_air = 1.2 kg/m³, A_trib = 1 m²)
-  const totalForce = 0.5 * 1.2 * windSpeed * windSpeed;
-  if (totalForce < 0.001) return [];
+  const sustainedForce = 0.5 * 1.2 * windSpeed * windSpeed;
+  if (sustainedForce < 0.001) return [];
+  // Gusting reduces the effective (time-averaged) lateral load by up to 30 %
+  const gustReduction = gustFraction * 0.3;
+  const totalForce = sustainedForce * (1 - gustReduction) * direction;
   return heightProportionalLoads(state, totalForce, 'wolf');
 }
 
@@ -210,8 +222,11 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
         (actor.params?.direction ?? 1) as 1 | -1,
       );
 
-    case 'wolf':
-      return computeWolfLoads(state, actor.magnitude);
+    case 'wolf': {
+      const wolfDir = (actor.params?.direction ?? 1) as 1 | -1;
+      const gustFrac = Math.max(0, Math.min(1, actor.params?.gusting ?? 0));
+      return computeWolfLoads(state, actor.magnitude, wolfDir, gustFrac);
+    }
 
     case 'elephant': {
       const massPreset = actor.params?.massPreset ?? 1; // 0=small(25kN), 1=medium(50kN), 2=large(100kN)

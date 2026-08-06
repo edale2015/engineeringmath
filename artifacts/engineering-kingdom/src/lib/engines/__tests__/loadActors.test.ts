@@ -169,6 +169,38 @@ describe('computeWolfLoads', () => {
       .reduce((s, lv) => s + Math.abs(lv.fx), 0);
     expect(atH4).toBeGreaterThan(atH2);
   });
+
+  it('[spec-2] wolf direction=-1 flips all fx signs (right-to-left wind)', () => {
+    const right = computeWolfLoads(tower, 20,  1, 0);
+    const left  = computeWolfLoads(tower, 20, -1, 0);
+    expect(right.length).toBe(left.length);
+    right.forEach((lv, i) => {
+      expect(lv.fx).toBeGreaterThan(0);
+      expect(left[i].fx).toBeLessThan(0);
+      expect(Math.abs(lv.fx)).toBeCloseTo(Math.abs(left[i].fx), 6);
+    });
+  });
+
+  it('[spec-2] gusting wind reduces effective load by up to 30% vs steady', () => {
+    const steady  = computeWolfLoads(tower, 20, 1, 0).reduce((s, lv) => s + Math.abs(lv.fx), 0);
+    const gusting = computeWolfLoads(tower, 20, 1, 1).reduce((s, lv) => s + Math.abs(lv.fx), 0);
+    // Gusting (gustFraction=1) should be 30% less than steady
+    expect(gusting).toBeCloseTo(steady * 0.7, 4);
+    expect(gusting).toBeLessThan(steady);
+  });
+
+  it('[spec-2] wolf direction wired through computeActorLoads dispatcher', () => {
+    const actorRight: LoadActorState = {
+      kind: 'wolf', active: true, magnitude: 20, targetStory: 0,
+      params: { direction: 1, gusting: 0 },
+    };
+    const actorLeft: LoadActorState = { ...actorRight, params: { direction: -1, gusting: 0 } };
+    const fxRight = computeActorLoads(tower, actorRight).reduce((s, lv) => s + lv.fx, 0);
+    const fxLeft  = computeActorLoads(tower, actorLeft).reduce((s, lv) => s + lv.fx, 0);
+    expect(fxRight).toBeGreaterThan(0);
+    expect(fxLeft).toBeLessThan(0);
+    expect(Math.abs(fxRight)).toBeCloseTo(Math.abs(fxLeft), 4);
+  });
 });
 
 // ─── 3. computeElephantLoads ──────────────────────────────────────────────────
