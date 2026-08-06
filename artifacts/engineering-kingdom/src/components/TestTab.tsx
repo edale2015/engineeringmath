@@ -632,7 +632,11 @@ function ElephantEntry({ actor, state, ramp, simTime, simPhase, reducedMotion }:
   const count   = Math.round(actor.magnitude);
   const visible = Math.ceil(count * ramp);
   const preset  = actor.params?.massPreset ?? 1;
-  const wKN = [25, 50, 100][Math.max(0, Math.min(2, Math.round(preset)))];
+  // Effective weight per elephant: customWeightKN overrides massPreset (mirrors computeActorLoads)
+  const presetWeightKN = [25, 50, 100][Math.max(0, Math.min(2, Math.round(preset)))] ?? 50;
+  const wKN = actor.params?.customWeightKN !== undefined
+    ? actor.params.customWeightKN
+    : presetWeightKN;
   const walkT = simTime * 7;
   const isSafe = simPhase === 'safe';
 

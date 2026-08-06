@@ -807,6 +807,117 @@ describe('buildScaledActors', () => {
   });
 });
 
+// ─── Count-based actors: zero force at zero ramp / past durationFrac ──────────
+// These guard the rule: banana and elephant must never apply load before any
+// bundles/elephants visually arrive (ramp=0) or after the actor expires (past durationFrac).
+
+describe('count-based actor zero-ramp and duration guard', () => {
+  function activeActor(kind: LoadActorState['kind'], mag: number, params: Record<string, number> = {}): LoadActorState {
+    return { kind, active: true, magnitude: mag, targetStory: 0, params };
+  }
+
+  // ── Banana ──────────────────────────────────────────────────────────────────
+
+  it('banana: computeActorLoads returns empty at ramp=0 (zero scaled magnitude)', () => {
+    // buildScaledActors(ramp=0) → magnitude=0 → computeActorLoads must return []
+    const scaled = buildScaledActors([activeActor('banana', 5)], 0, 0, 10);
+    expect(scaled[0].magnitude).toBe(0);
+    const loads = computeActorLoads(tower, scaled[0]);
+    expect(loads).toHaveLength(0);
+  });
+
+  it('banana: computeActorLoads returns empty past durationFrac', () => {
+    const scaled = buildScaledActors([activeActor('banana', 5, { durationFrac: 0.4 })], 0.41, 0, 10);
+    expect(scaled[0].magnitude).toBe(0);
+    const loads = computeActorLoads(tower, scaled[0]);
+    expect(loads).toHaveLength(0);
+  });
+
+  it('banana: computeActorLoads returns non-empty at partial ramp (visible bundles exist)', () => {
+    // ramp=0.25, magnitude=4 → scaled ~1.0 → one bundle → loads non-empty
+    const scaled = buildScaledActors([activeActor('banana', 4)], 0.25, 0, 10);
+    expect(scaled[0].magnitude).toBeGreaterThanOrEqual(0.5); // ≥ 1 bundle rounds up
+    const loads = computeActorLoads(tower, scaled[0]);
+    expect(loads.length).toBeGreaterThan(0);
+  });
+
+  it('banana: bundleWeightN override preserved and carried through to loads', () => {
+    // Verify that bundleWeightN=3000 (vs default 1500) doubles the per-node load
+    const scaled1500 = buildScaledActors([activeActor('banana', 2, { bundleWeightN: 1500 })], 1, 0, 10);
+    const scaled3000 = buildScaledActors([activeActor('banana', 2, { bundleWeightN: 3000 })], 1, 0, 10);
+    const loads1500 = computeActorLoads(tower, scaled1500[0]);
+    const loads3000 = computeActorLoads(tower, scaled3000[0]);
+    const fy1500 = loads1500.reduce((s, lv) => s + lv.fy, 0);
+    const fy3000 = loads3000.reduce((s, lv) => s + lv.fy, 0);
+    expect(Math.abs(fy3000)).toBeCloseTo(Math.abs(fy1500) * 2, 1);
+  });
+
+  // ── Elephant ─────────────────────────────────────────────────────────────────
+
+  it('elephant: computeActorLoads returns empty at ramp=0 (zero scaled magnitude)', () => {
+    const scaled = buildScaledActors([activeActor('elephant', 3)], 0, 0, 10);
+    expect(scaled[0].magnitude).toBe(0);
+    const loads = computeActorLoads(tower, scaled[0]);
+    expect(loads).toHaveLength(0);
+  });
+
+  it('elephant: computeActorLoads returns empty past durationFrac', () => {
+    const scaled = buildScaledActors([activeActor('elephant', 2, { durationFrac: 0.5 })], 0.51, 0, 10);
+    expect(scaled[0].magnitude).toBe(0);
+    const loads = computeActorLoads(tower, scaled[0]);
+    expect(loads).toHaveLength(0);
+  });
+
+  it('elephant: computeActorLoads returns non-empty at partial ramp', () => {
+    // ramp=0.4, magnitude=2 → scaled=0.8 → rounds to 1 elephant → loads non-empty
+    const scaled = buildScaledActors([activeActor('elephant', 2)], 0.4, 0, 10);
+    const loads = computeActorLoads(tower, scaled[0]);
+    expect(loads.length).toBeGreaterThan(0);
+  });
+
+  it('elephant: customWeightKN override doubles load vs default (massPreset=0 = 25 kN)', () => {
+    // massPreset=0 → 25 kN per elephant; customWeightKN=50 should double the fy
+    const scaled25 = buildScaledActors([activeActor('elephant', 1, { massPreset: 0 })], 1, 0, 10);
+    const scaled50 = buildScaledActors([activeActor('elephant', 1, { massPreset: 0, customWeightKN: 50 })], 1, 0, 10);
+    const fy25 = computeActorLoads(tower, scaled25[0]).reduce((s, lv) => s + lv.fy, 0);
+    const fy50 = computeActorLoads(tower, scaled50[0]).reduce((s, lv) => s + lv.fy, 0);
+    expect(Math.abs(fy50)).toBeCloseTo(Math.abs(fy25) * 2, 1);
+  });
+
+  it('elephant: customWeightKN=150 triples load vs massPreset=1 (50 kN)', () => {
+    const scaledPreset = buildScaledActors([activeActor('elephant', 1, { massPreset: 1 })], 1, 0, 10);
+    const scaledCustom = buildScaledActors([activeActor('elephant', 1, { customWeightKN: 150 })], 1, 0, 10);
+    const fyPreset = computeActorLoads(tower, scaledPreset[0]).reduce((s, lv) => s + lv.fy, 0);
+    const fyCustom = computeActorLoads(tower, scaledCustom[0]).reduce((s, lv) => s + lv.fy, 0);
+    expect(Math.abs(fyCustom)).toBeCloseTo(Math.abs(fyPreset) * 3, 1);
+  });
+
+  // ── Ramp=0 applyLoadActors guard (integration) ────────────────────────────────
+
+  it('[integration] ramp=0 with banana+elephant: applyLoadActors produces zero net force', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'banana',   active: true, magnitude: 5, targetStory: 0, params: {} },
+      { kind: 'elephant', active: true, magnitude: 3, targetStory: 0, params: {} },
+    ];
+    const scaled = buildScaledActors(actors, 0, 0, 10);
+    const loaded = applyLoadActors(tower, scaled);
+    const netF = loaded.nodes.reduce((s, n) => s + Math.abs(n.fx) + Math.abs(n.fy), 0);
+    expect(netF).toBe(0);
+  });
+
+  it('[integration] past durationFrac with banana+elephant: zero net force', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'banana',   active: true, magnitude: 3, targetStory: 0, params: { durationFrac: 0.3 } },
+      { kind: 'elephant', active: true, magnitude: 2, targetStory: 0, params: { durationFrac: 0.4 } },
+    ];
+    // Both durations have expired at ramp=0.5
+    const scaled = buildScaledActors(actors, 0.5, 0, 10);
+    const loaded = applyLoadActors(tower, scaled);
+    const netF = loaded.nodes.reduce((s, n) => s + Math.abs(n.fx) + Math.abs(n.fy), 0);
+    expect(netF).toBe(0);
+  });
+});
+
 // ─── findFailurePoint ─────────────────────────────────────────────────────────
 
 describe('findFailurePoint', () => {

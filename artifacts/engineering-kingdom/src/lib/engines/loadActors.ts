@@ -247,7 +247,10 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
       // Normalize sentinel: floor < 0 (e.g. -1 = "Roof") means use roof nodes
       const rawElephantFloor = actor.params?.floor;
       const targetY = (rawElephantFloor !== undefined && rawElephantFloor >= 0) ? rawElephantFloor : undefined;
-      return computeElephantLoads(state, Math.max(1, Math.round(actor.magnitude)), weightN, targetY);
+      // Guard: zero scaled magnitude → no load applied (prevents full-load at ramp=0 or post-duration)
+      const elephantCount = Math.round(actor.magnitude);
+      if (elephantCount < 1) return [];
+      return computeElephantLoads(state, elephantCount, weightN, targetY);
     }
 
     case 'banana': {
@@ -256,7 +259,10 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
       const targetY = (rawFloor !== undefined && rawFloor >= 0) ? rawFloor : undefined;
       // params.bundleWeightN: custom per-bundle weight in N (overrides 1500 N default).
       const bundleWeightN = (actor.params?.bundleWeightN as number | undefined) ?? undefined;
-      return computeBananaLoads(state, Math.max(1, Math.round(actor.magnitude)), targetY, bundleWeightN);
+      // Guard: zero scaled magnitude → no load applied (prevents full-load at ramp=0 or post-duration)
+      const bananaCount = Math.round(actor.magnitude);
+      if (bananaCount < 1) return [];
+      return computeBananaLoads(state, bananaCount, targetY, bundleWeightN);
     }
 
     case 'wind-left':
