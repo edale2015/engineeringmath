@@ -1205,7 +1205,7 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
         </div>
 
         {/* ── SVG Canvas ──────────────────────────────────────────────── */}
-        <div className="flex-1 min-w-0 rounded-xl border-2 border-gray-200 bg-[#FDF6EC] overflow-hidden"
+        <div className="flex-1 min-w-0 rounded-xl border-2 border-gray-200 bg-[#FDF6EC] overflow-hidden relative"
           style={{ cursor: mode.kind === 'yard-drag' ? 'copy' : 'default' }}
         >
           <svg
@@ -1269,6 +1269,49 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
               </marker>
             </defs>
           </svg>
+
+          {/* ── Companion doll overlay — bottom-right of canvas ─────── */}
+          {(() => {
+            const speech: string | null = (() => {
+              switch (currentDollPose) {
+                case 'carrying-beam':  return '🍬 Got a beam!';
+                case 'placing-member': return '🔧 Placing...';
+                case 'celebrating':    return '🌟 Looks great!';
+                case 'warning':        return '⚠️ Check this!';
+                case 'surprised':      return '😮 Not stable!';
+                case 'inspecting':     return '🔍 Hmm...';
+                case 'calculating':    return '🧮 Running maths!';
+                default:               return null;
+              }
+            })();
+            const bobClass =
+              currentDollPose === 'carrying-beam' ? 'doll-walk-bob'
+              : currentDollPose === 'standing'    ? 'doll-idle-sway'
+              : undefined;
+            return (
+              <div
+                style={{
+                  position: 'absolute', bottom: '5%', right: '3%',
+                  display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
+                  pointerEvents: 'none', zIndex: 10,
+                }}
+              >
+                {speech && (
+                  <div style={{
+                    background: 'white', border: '1.5px solid #e5d9b6',
+                    borderRadius: 8, padding: '3px 10px',
+                    fontSize: 10, color: '#444', whiteSpace: 'nowrap',
+                    boxShadow: '0 1px 4px rgba(0,0,0,0.12)', fontFamily: 'sans-serif',
+                  }}>
+                    {speech}
+                  </div>
+                )}
+                <div className={bobClass}>
+                  <DollAvatar doll={activeDoll} size={56} showPose={currentDollPose} />
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
 

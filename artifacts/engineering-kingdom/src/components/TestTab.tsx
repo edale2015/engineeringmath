@@ -16,7 +16,7 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import type { ReactNode } from 'react';
-import DollAvatar from './DollAvatar';
+import DollAvatar, { type DollPose } from './DollAvatar';
 import ForceArrow from './ForceArrow';
 import { getState } from '@/lib/stateStore';
 import { modelToSVG, CANVAS_W, CANVAS_H, GROUND_SVG_Y } from '@/lib/engines/trussHelpers';
@@ -336,9 +336,43 @@ function WindFloorArrows({ actors, state, ramp }: {
   );
 }
 
+// ─── SVG: Single banana (local coords, tip to the right, ~14×10 units) ──────
+function SvgBanana({ angle = 0 }: { angle?: number }) {
+  // Curved wedge: fat outer arc + thinner inner arc back, forming a crescent
+  return (
+    <g transform={`rotate(${angle})`}>
+      <path
+        d="M -1 4 C -9 -4 -5 -13 3 -11 C 7 -10 6 -2 -1 4 Z"
+        fill="#FFE033" stroke="#C89A14" strokeWidth={0.6}
+      />
+      {/* Stem nub at both tips */}
+      <circle cx={-1} cy={4} r={1.2} fill="#6B4F1E" />
+      <circle cx={3} cy={-11} r={1.2} fill="#6B4F1E" />
+    </g>
+  );
+}
+
+// ─── SVG: Banana bunch (3 bananas fanned from centre) ────────────────────────
+function SvgBananaBunch({ cx, cy, idx, reducedMotion }: {
+  cx: number; cy: number; idx: number; reducedMotion: boolean;
+}) {
+  const cls = !reducedMotion ? 'banana-drop-in' : undefined;
+  const delay = `${Math.min(idx * 0.13, 0.65)}s`;
+  return (
+    <g className={cls} style={{ animationDelay: delay, transformOrigin: `${cx}px ${cy}px` }}>
+      {/* Three bananas fanned: -25°, 0°, +25° */}
+      <g transform={`translate(${cx - 2},${cy - 3}) rotate(-25,2,3)`}><SvgBanana /></g>
+      <g transform={`translate(${cx},${cy - 3})`}><SvgBanana angle={0} /></g>
+      <g transform={`translate(${cx + 2},${cy - 3}) rotate(25,-2,3)`}><SvgBanana /></g>
+      {/* Bunch knot */}
+      <ellipse cx={cx} cy={cy - 2} rx={3.5} ry={2} fill="#C89A14" />
+    </g>
+  );
+}
+
 // ─── SVG: Banana stack ────────────────────────────────────────────────────────
-function BananaStack({ actor, state, ramp }: {
-  actor: LoadActorState; state: TowerState; ramp: number;
+function BananaStack({ actor, state, ramp, reducedMotion }: {
+  actor: LoadActorState; state: TowerState; ramp: number; reducedMotion: boolean;
 }) {
   if (!actor.active || actor.magnitude <= 0) return null;
   const targetY = actor.params?.floor !== undefined && actor.params.floor >= 0
@@ -355,25 +389,76 @@ function BananaStack({ actor, state, ramp }: {
   const center = floorNodes.reduce((a, b) => Math.abs(a.pos.x) <= Math.abs(b.pos.x) ? a : b);
   const p = modelToSVG(center.pos);
   const visible = Math.ceil(actor.magnitude * ramp);
+  const cols = 4;
+  const cellW = 16, cellH = 18;
   return (
     <g>
-      {Array.from({ length: Math.min(visible, 12) }).map((_, i) => (
-        <text key={i} x={p.x + (i % 4) * 14 - 21} y={p.y - 16 - Math.floor(i / 4) * 14}
-          fontSize="12" textAnchor="middle">🍌</text>
-      ))}
+      {Array.from({ length: Math.min(visible, 12) }).map((_, i) => {
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const bx = p.x + (col - (cols - 1) / 2) * cellW;
+        const by = p.y - 18 - row * cellH;
+        return (
+          <SvgBananaBunch key={i} cx={bx} cy={by} idx={i} reducedMotion={reducedMotion} />
+        );
+      })}
       {ramp > 0.05 && (
-        <text x={p.x} y={p.y - 16 - Math.ceil(actor.magnitude / 4) * 14 - 6}
+        <text x={p.x} y={p.y - 18 - Math.ceil(actor.magnitude / cols) * cellH - 6}
           fontSize="10" textAnchor="middle" fill="#78350f" fontWeight="bold">
-          x{Math.round(actor.magnitude)} ({(actor.magnitude * 1.5 * ramp).toFixed(1)} kN)
+          ×{Math.round(actor.magnitude)} ({(actor.magnitude * 1.5 * ramp).toFixed(1)} kN)
         </text>
       )}
     </g>
   );
 }
 
+// ─── SVG: Single elephant (local coords, centre at 0,0, feet ≈ y=+12) ───────
+function SvgElephant({ walkT, isNew, reducedMotion }: {
+  walkT: number; isNew: boolean; reducedMotion: boolean;
+}) {
+  const swing = reducedMotion ? 0 : Math.sin(walkT);
+  const bob   = reducedMotion ? 0 : Math.abs(Math.sin(walkT)) * 1.5;
+  // Alternate leg lift: front-left & back-right vs front-right & back-left
+  const lFrontLift = swing > 0 ? -swing * 5 : 0;
+  const rFrontLift = swing < 0 ? swing * 5 : 0;
+  const lBackLift  = swing < 0 ? -swing * 5 : 0;
+  const rBackLift  = swing > 0 ? swing * 5 : 0;
+
+  const stompCls = (isNew && !reducedMotion) ? 'stomp-shake' : undefined;
+  return (
+    <g className={stompCls} transform={`translate(0,${-bob})`}>
+      {/* Ear (behind body) */}
+      <ellipse cx={-8} cy={-14} rx={8} ry={10} fill="#B0B0B0" />
+      <ellipse cx={-8} cy={-14} rx={5} ry={7}  fill="#D0C0C0" />
+      {/* Body */}
+      <ellipse cx={0} cy={-10} rx={14} ry={11} fill="#9E9E9E" />
+      {/* Head */}
+      <circle  cx={10} cy={-20} r={9}           fill="#B0B0B0" />
+      {/* Trunk: curves down then curls up slightly */}
+      <path d="M 14 -14 Q 22 -8 20 2 Q 18 8 14 6"
+        fill="none" stroke="#9E9E9E" strokeWidth={4.5} strokeLinecap="round" />
+      {/* Tusk */}
+      <line x1={16} y1={-13} x2={24} y2={-10}
+        stroke="#FFFDE7" strokeWidth={2} strokeLinecap="round" />
+      {/* Eye */}
+      <circle cx={14} cy={-22} r={2.2} fill="#222" />
+      <circle cx={14.6} cy={-22.6} r={0.8} fill="white" />
+      {/* Legs — simple rounded rectangles shifted vertically to simulate stomp */}
+      <rect x={-11} y={-1 + lBackLift}  width={5} height={13} rx={2.5} fill="#8A8A8A" />
+      <rect x={-3}  y={-1 + lFrontLift} width={5} height={13} rx={2.5} fill="#8A8A8A" />
+      <rect x={5}   y={-1 + rFrontLift} width={5} height={13} rx={2.5} fill="#8A8A8A" />
+      <rect x={12}  y={-1 + rBackLift}  width={5} height={13} rx={2.5} fill="#8A8A8A" />
+      {/* Tail */}
+      <path d="M -14 -8 Q -20 -4 -18 2"
+        fill="none" stroke="#9E9E9E" strokeWidth={2.5} strokeLinecap="round" />
+    </g>
+  );
+}
+
 // ─── SVG: Elephant entry ──────────────────────────────────────────────────────
-function ElephantEntry({ actor, state, ramp }: {
+function ElephantEntry({ actor, state, ramp, simTime, reducedMotion }: {
   actor: LoadActorState; state: TowerState; ramp: number;
+  simTime: number; reducedMotion: boolean;
 }) {
   if (!actor.active || actor.magnitude <= 0) return null;
   const targetY = actor.params?.floor !== undefined && actor.params.floor >= 0
@@ -388,20 +473,29 @@ function ElephantEntry({ actor, state, ramp }: {
     : (() => { const mx = Math.max(...free.map(n => n.pos.y)); return free.filter(n => Math.abs(n.pos.y - mx) < 0.01); })();
 
   const center = modelToSVG(floorNodes.reduce((a, b) => Math.abs(a.pos.x) <= Math.abs(b.pos.x) ? a : b).pos);
-  const count = Math.round(actor.magnitude);
+  const count   = Math.round(actor.magnitude);
   const visible = Math.ceil(count * ramp);
-  const preset = actor.params?.massPreset ?? 1;
+  const preset  = actor.params?.massPreset ?? 1;
   const wKN = [25, 50, 100][Math.max(0, Math.min(2, Math.round(preset)))];
+  const walkT = simTime * 7;
+
   return (
     <g>
-      {Array.from({ length: visible }).map((_, i) => (
-        <text key={i} x={center.x + (i - (visible - 1) / 2) * 22} y={center.y - 14}
-          fontSize="18" textAnchor="middle">🐘</text>
-      ))}
+      {Array.from({ length: visible }).map((_, i) => {
+        const ex = center.x + (i - (visible - 1) / 2) * 28;
+        const ey = center.y - 12;   // feet level
+        // Each elephant has a slightly different walk phase
+        const elWalkT = walkT + i * (Math.PI / 3);
+        return (
+          <g key={`el-${i}-${visible}`} transform={`translate(${ex},${ey})`}>
+            <SvgElephant walkT={elWalkT} isNew={i === visible - 1} reducedMotion={reducedMotion} />
+          </g>
+        );
+      })}
       {visible > 0 && (
-        <text x={center.x} y={center.y - 35}
+        <text x={center.x} y={center.y - 42}
           fontSize="10" textAnchor="middle" fill="#1e3a5f" fontWeight="bold">
-          {visible}x{wKN}kN = {(visible * wKN).toFixed(0)}kN
+          {visible}×{wKN}kN = {(visible * wKN).toFixed(0)}kN
         </text>
       )}
     </g>
@@ -453,40 +547,252 @@ function EarthquakeShake({ actor, simTime, children }: {
 }
 
 // ─── SVG: Wolf sprite ─────────────────────────────────────────────────────────
-function WolfSprite({ actor, simTime, ramp }: {
-  actor: LoadActorState; simTime: number; ramp: number;
+// Drawn at local origin (0,0) = body centre facing RIGHT.
+// Parent <g> handles position & horizontal flip.
+function SvgWolfBody({ phase, simTime, isGusting, reducedMotion }: {
+  phase: AnimPhase; simTime: number; isGusting: boolean; reducedMotion: boolean;
+}) {
+  const walkT = reducedMotion ? 0 : simTime * 8;
+  const swing = Math.sin(walkT);
+  const bob   = reducedMotion ? 0 : Math.abs(Math.sin(walkT)) * 1.5;
+
+  // Cheek inflation: 'preparing' → max; 'acting' → deflated (blown out)
+  const cheekRx = phase === 'preparing' ? 7 : phase === 'acting' ? 3 : 5;
+  const cheekRy = phase === 'preparing' ? 5 : phase === 'acting' ? 2.5 : 4;
+  const cheekCls = (phase === 'preparing' && !reducedMotion) ? 'wolf-cheek-puff' : undefined;
+
+  // Mouth open when blowing
+  const mouthOpen = phase === 'acting';
+
+  // Leg swing during approach
+  const lFrontLift = (phase === 'approaching' && !reducedMotion) ? swing * 5 : 0;
+  const rFrontLift = (phase === 'approaching' && !reducedMotion) ? -swing * 5 : 0;
+
+  // Gust particles
+  const gustDir = 1; // always right (parent flips for left-wind wolf)
+  const gustParticles = (phase === 'acting' && !reducedMotion)
+    ? [0, 1, 2, 3, 4].map(i => {
+        const t = ((simTime * 1.4 + i * 0.22) % 1);
+        return {
+          px: 22 + t * 55,
+          py: -20 + Math.sin(simTime * 5 + i * 1.4) * 5,
+          opacity: 1 - t,
+          rx: 2.5 + t * 5,
+          ry: 1.5 + t * 2.5,
+        };
+      })
+    : [];
+
+  return (
+    <g transform={`translate(0,${-bob})`}>
+      {/* Tail */}
+      <path d="M -12 -8 Q -24 -20 -20 -30"
+        fill="none" stroke="#8B8B8B" strokeWidth={4} strokeLinecap="round" />
+      <circle cx={-20} cy={-30} r={4} fill="#D8D8D8" />
+
+      {/* Body */}
+      <ellipse cx={0} cy={-10} rx={13} ry={9} fill="#8B8B8B" />
+
+      {/* Legs */}
+      <rect x={-10} y={-2 + lFrontLift} width={5} height={12} rx={2} fill="#767676" />
+      <rect x={-2}  y={-2 + rFrontLift} width={5} height={12} rx={2} fill="#767676" />
+      <rect x={5}   y={-2}  width={5} height={12} rx={2} fill="#767676" />
+
+      {/* Neck */}
+      <ellipse cx={9} cy={-17} rx={6} ry={7} fill="#9A9A9A" />
+
+      {/* Head */}
+      <circle cx={10} cy={-24} r={11} fill="#A0A0A0" />
+
+      {/* Ears (pointed) */}
+      <polygon points="-1,-24 2,-38 8,-26" fill="#8B8B8B" />
+      <polygon points="3,-25  6,-39 12,-27" fill="#8B8B8B" />
+      <polygon points="0,-25  3,-36  7,-27" fill="#C8A090" />
+
+      {/* Snout */}
+      <ellipse cx={19} cy={-22} rx={8} ry={5.5} fill="#C8B090" />
+      {/* Nose */}
+      <ellipse cx={26} cy={-22} rx={2.5} ry={2}  fill="#222" />
+      {/* Nose shine */}
+      <circle  cx={25} cy={-23} r={0.8} fill="white" opacity={0.7} />
+
+      {/* Cheeks (inflate when puffing) */}
+      <ellipse cx={8}  cy={-20} rx={cheekRx} ry={cheekRy}
+        fill="#F0D0B0" opacity={0.85}
+        className={cheekCls} style={cheekCls ? undefined : undefined} />
+      <ellipse cx={18} cy={-20} rx={cheekRx} ry={cheekRy}
+        fill="#F0D0B0" opacity={0.85}
+        className={cheekCls} />
+
+      {/* Eyes */}
+      <circle cx={6}  cy={-27} r={2.2} fill="#222" />
+      <circle cx={14} cy={-27} r={2.2} fill="#222" />
+      <circle cx={6.7}  cy={-27.7} r={0.8} fill="white" />
+      <circle cx={14.7} cy={-27.7} r={0.8} fill="white" />
+
+      {/* Mouth */}
+      {mouthOpen ? (
+        <ellipse cx={22} cy={-19} rx={3.5} ry={2.5} fill="#5a2a2a" />
+      ) : (
+        <path d="M 16 -18 Q 20 -16 24 -18"
+          stroke="#5a2a2a" strokeWidth={1.2} fill="none" strokeLinecap="round" />
+      )}
+
+      {/* Gust particles */}
+      {gustParticles.map((p, i) => (
+        <ellipse key={i}
+          cx={p.px * gustDir} cy={p.py}
+          rx={p.rx} ry={p.ry}
+          fill="white" opacity={p.opacity} />
+      ))}
+    </g>
+  );
+}
+
+function WolfSprite({ actor, simTime, ramp, reducedMotion }: {
+  actor: LoadActorState; simTime: number; ramp: number; reducedMotion: boolean;
 }) {
   if (!actor.active) return null;
   const phase = actorPhase(ramp, ramp > 0);
   const isRight = (actor.params?.direction ?? 1) > 0;
-  const walkX = phase === 'approaching' ? Math.sin(simTime * 4) * 4 : 0;
-  const cheekScale = phase === 'preparing' ? 1.3 : 1;
-  const x = isRight ? 24 + walkX : CANVAS_W - 24 - walkX;
-  const y = GROUND_SVG_Y - 30;
   const isGusting = (actor.params?.gusting ?? 0) > 0;
-  const gustAlpha = isGusting ? (0.5 + 0.5 * Math.abs(Math.sin(simTime * 4))) : 1;
+
+  // Walk bob on approach
+  const walkBob = (phase === 'approaching' && !reducedMotion)
+    ? Math.sin(simTime * 4) * 3 : 0;
+  const x = isRight
+    ? 30 + walkBob
+    : CANVAS_W - 30 - walkBob;
+  const y = GROUND_SVG_Y;   // feet on the ground line
+
+  // Gust-flicker opacity
+  const gustAlpha = isGusting && phase === 'acting'
+    ? 0.5 + 0.5 * Math.abs(Math.sin(simTime * 4)) : 1;
+
   return (
-    <g opacity={gustAlpha}>
-      <text x={x} y={y} fontSize="28" textAnchor="middle" dominantBaseline="middle"
-        style={{ transform: `scale(${cheekScale})`, transformOrigin: `${x}px ${y}px` }}>
-        🐺
-      </text>
-      {phase === 'acting' && (
-        <text x={x + (isRight ? 30 : -30)} y={y}
-          fontSize="14" textAnchor="middle" dominantBaseline="middle">
-          {isGusting ? '💨💨' : '💨'}
-        </text>
-      )}
-      <text x={x} y={y + 22} fontSize="8" textAnchor="middle" fill="#6b21a8">
+    <g opacity={gustAlpha}
+      transform={`translate(${x},${y}) scale(${isRight ? 1 : -1},1)`}>
+      <SvgWolfBody phase={phase} simTime={simTime} isGusting={isGusting} reducedMotion={reducedMotion} />
+      {/* Speed label */}
+      <text x={0} y={14} fontSize="8" textAnchor="middle" fill="#6b21a8"
+        transform={`scale(${isRight ? 1 : -1},1)`}>
         {actor.magnitude}m/s
       </text>
     </g>
   );
 }
 
+// ─── SVG: Monkey body ─────────────────────────────────────────────────────────
+// Local origin (0,0) = foot level, facing RIGHT by default.
+// Parent flips with scale(-1,1) when monkey is on the right side.
+function SvgMonkeyBody({ phase, simPhase, simTime, ramp, reducedMotion }: {
+  phase: AnimPhase; simPhase: SimPhase; simTime: number; ramp: number; reducedMotion: boolean;
+}) {
+  const isWalking = phase === 'approaching' && !reducedMotion;
+  const isPushing = phase === 'acting';
+  const isCelebrating = simPhase === 'safe' && !reducedMotion;
+  const isSurprised   = simPhase === 'failed';
+
+  const walkT = reducedMotion ? 0 : simTime * 9;
+  const swing = isWalking ? Math.sin(walkT) : 0;
+  const bob   = isWalking ? Math.abs(Math.sin(walkT)) * 2 : 0;
+
+  // Arm tip positions
+  let lArmX: number, lArmY: number, rArmX: number, rArmY: number;
+  if (isCelebrating) {
+    // Arms thrust up
+    lArmX = -8;  lArmY = -40;
+    rArmX = 8;   rArmY = -40;
+  } else if (isSurprised) {
+    // Arms flung out to sides
+    lArmX = -22; lArmY = -22;
+    rArmX = 20;  rArmY = -20;
+  } else if (isPushing) {
+    // Leaning forward: right arm reaches toward tower
+    lArmX = -16; lArmY = -19;
+    rArmX = 20;  rArmY = -22;
+  } else {
+    // Walk / idle: arms swing with legs
+    lArmX = -14 + swing * 9;   lArmY = -20 - Math.abs(swing) * 5;
+    rArmX =  14 - swing * 9;   rArmY = -20 - Math.abs(swing) * 5;
+  }
+
+  // Leg tip positions
+  const lLegX = isWalking ? -4 + swing * 7 : -4;
+  const rLegX = isWalking ?  4 - swing * 7 :  4;
+  const lLegY = isWalking ? 8 - Math.abs(swing) * 3 : 8;
+  const rLegY = isWalking ? 8 + Math.abs(swing) * 3 : 8;
+
+  // Body lean: lean toward tower when pushing, tilt back when surprised
+  const bodyLean = isPushing ? -10 : isSurprised ? 14 : 0;
+
+  const celebCls = isCelebrating ? 'monkey-celebrate' : undefined;
+
+  return (
+    <g className={celebCls} transform={`translate(0,${-bob})`}
+       style={{ transformBox: 'fill-box', transformOrigin: '0px 0px' }}>
+      {/* Tail (behind body) */}
+      <path d="M 8 -7 Q 22 -14 20 -28"
+        fill="none" stroke="#7B4F2A" strokeWidth={3} strokeLinecap="round" />
+
+      {/* Body + belly */}
+      <g transform={`rotate(${bodyLean})`} style={{ transformOrigin: '0px -12px' }}>
+        <ellipse cx={0} cy={-12} rx={9} ry={11} fill="#7B4F2A" />
+        <ellipse cx={0} cy={-11} rx={6} ry={7}  fill="#BF8A5E" />
+      </g>
+
+      {/* Left arm */}
+      <line x1={-9} y1={-18} x2={lArmX} y2={lArmY}
+        stroke="#7B4F2A" strokeWidth={4} strokeLinecap="round" />
+      <circle cx={lArmX} cy={lArmY} r={2.8} fill="#7B4F2A" />
+
+      {/* Right arm */}
+      <line x1={9} y1={-18} x2={rArmX} y2={rArmY}
+        stroke="#7B4F2A" strokeWidth={4} strokeLinecap="round" />
+      <circle cx={rArmX} cy={rArmY} r={2.8} fill="#7B4F2A" />
+
+      {/* Legs */}
+      <line x1={-4} y1={-2} x2={lLegX} y2={lLegY}
+        stroke="#7B4F2A" strokeWidth={5} strokeLinecap="round" />
+      <line x1={4}  y1={-2} x2={rLegX} y2={rLegY}
+        stroke="#7B4F2A" strokeWidth={5} strokeLinecap="round" />
+
+      {/* Ears */}
+      <circle cx={-10} cy={-28} r={5}   fill="#7B4F2A" />
+      <circle cx={-10} cy={-28} r={3.2} fill="#C8956C" />
+      <circle cx={10}  cy={-28} r={5}   fill="#7B4F2A" />
+      <circle cx={10}  cy={-28} r={3.2} fill="#C8956C" />
+
+      {/* Head */}
+      <circle cx={0} cy={-28} r={10} fill="#A07840" />
+
+      {/* Face patch */}
+      <ellipse cx={0} cy={-25} rx={6} ry={5} fill="#C8956C" />
+
+      {/* Eyes */}
+      <circle cx={-3} cy={-30} r={2.2} fill="#111" />
+      <circle cx={3}  cy={-30} r={2.2} fill="#111" />
+      <circle cx={-2.3} cy={-30.6} r={0.8} fill="white" />
+      <circle cx={3.7}  cy={-30.6} r={0.8} fill="white" />
+
+      {/* Mouth */}
+      {isSurprised ? (
+        <ellipse cx={0} cy={-23} rx={2.5} ry={3.5} fill="#222" />
+      ) : isCelebrating ? (
+        <path d="M -4 -22 Q 0 -18 4 -22"
+          stroke="#222" strokeWidth={1.5} fill="none" strokeLinecap="round" />
+      ) : (
+        <path d="M -3 -23 Q 0 -20.5 3 -23"
+          stroke="#222" strokeWidth={1.2} fill="none" strokeLinecap="round" />
+      )}
+    </g>
+  );
+}
+
 // ─── SVG: Monkey sprite ───────────────────────────────────────────────────────
-function MonkeySprite({ actor, state, simTime, ramp }: {
+function MonkeySprite({ actor, state, simTime, ramp, simPhase, reducedMotion }: {
   actor: LoadActorState; state: TowerState; simTime: number; ramp: number;
+  simPhase: SimPhase; reducedMotion: boolean;
 }) {
   if (!actor.active) return null;
   const sup = new Set(state.supports.map(s => s.nodeId));
@@ -494,35 +800,51 @@ function MonkeySprite({ actor, state, simTime, ramp }: {
   const atStory = free.filter(n => Math.abs(n.pos.y - actor.targetStory) < 0.8);
   const targets = atStory.length > 0 ? atStory : free;
   if (targets.length === 0) return null;
+
+  // isRight=true → monkey on the right side, faces left (will flip horizontally)
   const isRight = (actor.params?.direction ?? 1) < 0;
   const edge = isRight
     ? targets.reduce((a, b) => a.pos.x >= b.pos.x ? a : b)
     : targets.reduce((a, b) => a.pos.x <= b.pos.x ? a : b);
   const ePos = modelToSVG(edge.pos);
   const phase = actorPhase(ramp, ramp > 0);
+
   const walkOffset = phase === 'approaching'
     ? (isRight ? 80 : -80) * (1 - ramp / 0.15)
     : phase === 'preparing' ? (isRight ? 36 : -36) : (isRight ? 30 : -30);
-  const walkX = Math.sin(simTime * 5) * (phase === 'approaching' ? 5 : 0);
-  const x = ePos.x + walkOffset + walkX;
+  const walkBob = (!reducedMotion && phase === 'approaching')
+    ? Math.sin(simTime * 5) * 3 : 0;
+  const x = ePos.x + walkOffset + walkBob;
+  const y = ePos.y;   // feet at the floor node level
+
+  // Growing orange force arrow from monkey to tower when acting
+  const arrowLen  = Math.min(Math.abs(walkOffset) - 4, 50) * ramp;
+  const arrowX2   = isRight ? x + arrowLen : x - arrowLen;
+
   return (
     <g>
-      <text x={x} y={ePos.y} fontSize="22" textAnchor="middle" dominantBaseline="middle">🐒</text>
+      {/* Force arrow grows with ramp */}
       {phase === 'acting' && (
-        <>
-          <line x1={x} y1={ePos.y} x2={ePos.x} y2={ePos.y}
-            stroke="#f97316" strokeWidth={2} strokeDasharray="3,2" />
-          <text x={(x + ePos.x) / 2} y={ePos.y - 12}
+        <g>
+          <line x1={x} y1={y - 12} x2={arrowX2} y2={y - 12}
+            stroke="#f97316" strokeWidth={2.5 + ramp * 2}
+            strokeDasharray={`${5 + ramp * 4},3`} strokeLinecap="round"
+            markerEnd="url(#arrow-force)" />
+          <text x={(x + ePos.x) / 2} y={y - 20}
             fontSize="9" textAnchor="middle" fill="#c2410c" fontWeight="bold">
             {(actor.magnitude * ramp / 1000).toFixed(1)} kN
           </text>
-        </>
+        </g>
       )}
-      {phase === 'reacting' && (
-        <text x={x} y={ePos.y - 24} fontSize="11" textAnchor="middle">
-          {ramp >= 1 ? '😮' : '💪'}
-        </text>
-      )}
+
+      {/* Monkey character — flip horizontally when on the right */}
+      <g transform={`translate(${x},${y}) scale(${isRight ? -1 : 1},1)`}>
+        <SvgMonkeyBody
+          phase={phase} simPhase={simPhase}
+          simTime={simTime} ramp={ramp}
+          reducedMotion={reducedMotion}
+        />
+      </g>
     </g>
   );
 }
@@ -903,6 +1225,17 @@ export default function TestTab({ towerState }: TestTabProps) {
   const intervalRef  = useRef<number | null>(null);
   const failTimerRef = useRef<number | null>(null);
 
+  // Companion doll — CSS right% target for smooth walk animation
+  const [dollRightPct, setDollRightPct] = useState(3);
+
+  // Update walk position when phase changes (CSS transition handles smoothing)
+  useEffect(() => {
+    if (!isPlaying && phase === 'idle') setDollRightPct(3);
+    else if (phase === 'safe')          setDollRightPct(15);
+    else if (phase === 'failed')        setDollRightPct(18);
+    else                                setDollRightPct(10); // playing / warning
+  }, [isPlaying, phase]);
+
   // Derived
   const activeMembers = towerState.members.filter(m => m.active && !m.isGhost);
   const hasStructure  = activeMembers.length >= 2;
@@ -1136,12 +1469,34 @@ export default function TestTab({ towerState }: TestTabProps) {
     ? Math.max(...Object.values(displayResult.members).map(r => Math.abs(r.axialForce)), 0.001) : 0.001;
   const trueMmDisp = (displayResult?.maxDisplacement ?? 0) * 1000;
 
-  // Doll pose
-  let dollPose: 'idle' | 'inspect' | 'wave' | 'celebrate' = 'idle';
-  if (phase === 'failed') dollPose = 'wave';
-  else if (phase === 'safe' && ramp >= 1) dollPose = 'celebrate';
-  else if (phase === 'warning' || maxUtil >= 0.8) dollPose = 'wave';
-  else if (isPlaying) dollPose = 'inspect';
+  // Doll pose — full canonical set across all 11 poses
+  const hasLightning  = actors.some(a => a.kind === 'lightning'  && a.active);
+  const hasEarthquake = actors.some(a => a.kind === 'earthquake' && a.active);
+  let dollPose: DollPose = 'standing';
+  if      (hasLightning)                              dollPose = 'sheltering-lightning';
+  else if (hasEarthquake && ramp > 0.05)              dollPose = 'balancing-earthquake';
+  else if (failSeq?.outcome === 'collapsed')          dollPose = 'laughing-collapse';
+  else if (failSeq?.outcome === 'damaged_stable')     dollPose = 'surprised';
+  else if (phase === 'failed')                        dollPose = 'surprised';
+  else if (phase === 'safe' && ramp >= 1)             dollPose = 'celebrating';
+  else if (phase === 'warning' || maxUtil >= 0.8)     dollPose = 'warning';
+  else if (isPlaying && ramp < 0.4)                  dollPose = 'inspecting';
+  else if (isPlaying)                                 dollPose = 'calculating';
+
+  // Doll speech bubble text
+  const dollSpeech: string | null = (() => {
+    if (failSeq?.outcome === 'collapsed')           return '😂 Ha ha!';
+    if (failSeq?.outcome === 'damaged_stable')      return '😮 Close one!';
+    if (phase === 'failed')                         return '😮 Oh no!';
+    if (phase === 'safe')                           return '🏆 Amazing!';
+    if (phase === 'warning')                        return '⚠️ Careful!';
+    if (hasLightning)                               return '⚡ Duck!';
+    if (hasEarthquake && ramp > 0.05)               return '🌊 Hold on!';
+    if (isPlaying && ramp < 0.45)                  return '🔍 Testing...';
+    if (isPlaying)                                  return '🧮 The maths!';
+    if (!actors.some(a => a.active))               return '🔧 Add a test!';
+    return null;
+  })();
 
   // Phase banner
   const phaseBanner = (() => {
@@ -1316,7 +1671,7 @@ export default function TestTab({ towerState }: TestTabProps) {
         </div>
 
         {/* SVG canvas */}
-        <div className="flex-1 min-w-0">
+        <div className="flex-1 min-w-0 relative">
           <svg viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`} width="100%"
             style={{ background: '#fdf6e3', borderRadius: 12, display: 'block', border: '2px solid #e5d9b6' }}>
 
@@ -1328,6 +1683,10 @@ export default function TestTab({ towerState }: TestTabProps) {
             <defs>
               <marker id="arrowhead" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
                 <polygon points="0 0, 8 3, 0 6" fill="#2563eb" />
+              </marker>
+              {/* Monkey force arrow — orange */}
+              <marker id="arrow-force" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+                <polygon points="0 0, 8 3, 0 6" fill="#f97316" />
               </marker>
               {/* Load-path glow filter */}
               <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
@@ -1487,22 +1846,26 @@ export default function TestTab({ towerState }: TestTabProps) {
 
             {/* Banana stacks */}
             {actors.filter(a => a.kind === 'banana' && a.active).map(a => (
-              <BananaStack key="banana" actor={a} state={towerState} ramp={ramp} />
+              <BananaStack key="banana" actor={a} state={towerState} ramp={ramp}
+                reducedMotion={reducedMotion} />
             ))}
 
             {/* Elephant entry */}
             {actors.filter(a => a.kind === 'elephant' && a.active).map(a => (
-              <ElephantEntry key="elephant" actor={a} state={towerState} ramp={ramp} />
+              <ElephantEntry key="elephant" actor={a} state={towerState} ramp={ramp}
+                simTime={simTime} reducedMotion={reducedMotion} />
             ))}
 
             {/* Wolf sprite */}
             {actors.filter(a => a.kind === 'wolf' && a.active).map(a => (
-              <WolfSprite key="wolf" actor={a} simTime={simTime} ramp={ramp} />
+              <WolfSprite key="wolf" actor={a} simTime={simTime} ramp={ramp}
+                reducedMotion={reducedMotion} />
             ))}
 
             {/* Monkey sprite */}
             {actors.filter(a => a.kind === 'monkey' && a.active).map(a => (
-              <MonkeySprite key="monkey" actor={a} state={towerState} simTime={simTime} ramp={ramp} />
+              <MonkeySprite key="monkey" actor={a} state={towerState} simTime={simTime}
+                ramp={ramp} simPhase={phase} reducedMotion={reducedMotion} />
             ))}
 
             {/* Earthquake ground waves */}
@@ -1514,6 +1877,37 @@ export default function TestTab({ towerState }: TestTabProps) {
             )}
 
           </svg>
+
+          {/* ── Companion doll CSS overlay — walks across the canvas ─── */}
+          {hasStructure && (() => {
+            const activeDoll = getState().dolls[getState().activeDollIndex];
+            const bobClass = isPlaying && !reducedMotion ? 'doll-walk-bob' : undefined;
+            return (
+              <div
+                style={{
+                  position: 'absolute', bottom: '5%',
+                  right: `${dollRightPct}%`,
+                  display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
+                  pointerEvents: 'none', zIndex: 10,
+                  transition: reducedMotion ? 'none' : 'right 1.4s cubic-bezier(0.4,0,0.2,1)',
+                }}
+              >
+                {dollSpeech && (
+                  <div style={{
+                    background: 'white', border: '1.5px solid #e5d9b6',
+                    borderRadius: 8, padding: '3px 10px',
+                    fontSize: 10, color: '#444', whiteSpace: 'nowrap',
+                    boxShadow: '0 1px 4px rgba(0,0,0,0.12)', fontFamily: 'sans-serif',
+                  }}>
+                    {dollSpeech}
+                  </div>
+                )}
+                <div className={bobClass}>
+                  <DollAvatar doll={activeDoll} size={70} showPose={dollPose} />
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Stress Vision legend */}
           {stressVision && <StressVisionLegend />}
@@ -1535,7 +1929,7 @@ export default function TestTab({ towerState }: TestTabProps) {
 
         {/* Doll + info panel */}
         <div className="flex flex-col items-center gap-2 min-w-[88px]">
-          <DollAvatar doll={getState().dolls[getState().activeDollIndex]} showPose={dollPose} size={68} />
+          <DollAvatar doll={getState().dolls[getState().activeDollIndex]} showPose={dollPose} size={48} />
           <div className={`text-xs font-bold text-center px-1 py-0.5 rounded ${
             phase === 'failed' ? 'text-red-600' : phase === 'safe' ? 'text-green-600' :
             phase === 'warning' ? 'text-orange-600' : 'text-gray-500'}`}>
