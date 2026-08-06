@@ -82,13 +82,16 @@ export function computeMonkeyLoads(
   state: TowerState,
   magnitude: number,
   targetStory: number,
+  direction: 1 | -1 = 1,
 ): LoadVector[] {
   if (magnitude === 0) return [];
   const targets = nodesAtStory(state, targetStory);
   if (targets.length === 0) return [];
-  // Apply to the leftmost target node so the monkey pushes from the left
-  const target = targets.reduce((a, b) => (a.pos.x <= b.pos.x ? a : b));
-  return [{ actorKind: 'monkey', nodeId: target.id, fx: magnitude, fy: 0 }];
+  // Push from left (dir=1) targets leftmost node; push from right (dir=-1) targets rightmost
+  const target = direction === 1
+    ? targets.reduce((a, b) => (a.pos.x <= b.pos.x ? a : b))
+    : targets.reduce((a, b) => (a.pos.x >= b.pos.x ? a : b));
+  return [{ actorKind: 'monkey', nodeId: target.id, fx: magnitude * direction, fy: 0 }];
 }
 
 /**
@@ -106,11 +109,15 @@ export function computeWolfLoads(state: TowerState, windSpeed: number): LoadVect
  * Elephants — walk onto the roof and apply a point gravity load.
  * @param count  Number of elephants (integer ≥ 1). Each weighs ~50 kN.
  */
-export function computeElephantLoads(state: TowerState, count: number): LoadVector[] {
-  const ELEPHANT_WEIGHT_N = 50_000; // 5 tonnes × g ≈ 49 kN, round to 50 kN
-  const targets = roofNodes(state);
+export function computeElephantLoads(
+  state: TowerState,
+  count: number,
+  weightN = 50_000, // 5 tonnes per elephant
+  targetY?: number, // model-space y of target floor (undefined = roof)
+): LoadVector[] {
+  const targets = targetY !== undefined ? nodesAtStory(state, targetY) : roofNodes(state);
   if (targets.length === 0) return [];
-  const forcePerNode = -(count * ELEPHANT_WEIGHT_N) / targets.length;
+  const forcePerNode = -(count * weightN) / targets.length;
   return targets.map(n => ({ actorKind: 'elephant' as LoadActorKind, nodeId: n.id, fx: 0, fy: forcePerNode }));
 }
 
@@ -118,9 +125,13 @@ export function computeElephantLoads(state: TowerState, count: number): LoadVect
  * Banana bundles — stacked onto the roof node one at a time.
  * @param count  Number of bundles (integer ≥ 1). Each weighs ~150 kg.
  */
-export function computeBananaLoads(state: TowerState, count: number): LoadVector[] {
+export function computeBananaLoads(
+  state: TowerState,
+  count: number,
+  targetY?: number, // model-space y of target floor (undefined = roof)
+): LoadVector[] {
   const BUNDLE_WEIGHT_N = 1_500; // 150 kg × g ≈ 1.47 kN, round to 1.5 kN
-  const targets = roofNodes(state);
+  const targets = targetY !== undefined ? nodesAtStory(state, targetY) : roofNodes(state);
   if (targets.length === 0) return [];
   const forcePerNode = -(count * BUNDLE_WEIGHT_N) / targets.length;
   return targets.map(n => ({ actorKind: 'banana' as LoadActorKind, nodeId: n.id, fx: 0, fy: forcePerNode }));
@@ -164,10 +175,10 @@ export function computeEarthquakeLoads(
   state: TowerState,
   Mw: number,
   distanceKm: number,
-  soilType: 'hard' | 'medium' | 'soft',
+  soilType: 'hard' | 'medium' | 'soft' | 'very-soft',
   direction = 1,
 ): LoadVector[] {
-  const soilFactor = soilType === 'hard' ? 0.5 : soilType === 'medium' ? 1.0 : 2.0;
+  const soilFactor = soilType === 'hard' ? 0.5 : soilType === 'medium' ? 1.0 : soilType === 'soft' ? 2.0 : 3.5;
   const PGA_g = (0.5 * Math.pow(10, Mw - 5.5)) / Math.max(distanceKm, 5) * soilFactor;
   const PGA_ms2 = PGA_g * 9.81;
   const FLOOR_MASS_KG = 2_000; // educational default per node
@@ -194,16 +205,26 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
 
   switch (actor.kind) {
     case 'monkey':
-      return computeMonkeyLoads(state, actor.magnitude, actor.targetStory);
+      return computeMonkeyLoads(
+        state, actor.magnitude, actor.targetStory,
+        (actor.params?.direction ?? 1) as 1 | -1,
+      );
 
     case 'wolf':
       return computeWolfLoads(state, actor.magnitude);
 
-    case 'elephant':
-      return computeElephantLoads(state, Math.max(1, Math.round(actor.magnitude)));
+    case 'elephant': {
+      const massPreset = actor.params?.massPreset ?? 1; // 0=small(25kN), 1=medium(50kN), 2=large(100kN)
+      const presetWeights = [25_000, 50_000, 100_000];
+      const weightN = presetWeights[Math.max(0, Math.min(2, Math.round(massPreset)))] ?? 50_000;
+      const targetY = actor.params?.floor !== undefined ? actor.params.floor : undefined;
+      return computeElephantLoads(state, Math.max(1, Math.round(actor.magnitude)), weightN, targetY);
+    }
 
-    case 'banana':
-      return computeBananaLoads(state, Math.max(1, Math.round(actor.magnitude)));
+    case 'banana': {
+      const targetY = actor.params?.floor !== undefined ? actor.params.floor : undefined;
+      return computeBananaLoads(state, Math.max(1, Math.round(actor.magnitude)), targetY);
+    }
 
     case 'wind-left':
       return computeWindLoads(state, 'wind-left', actor.magnitude);
@@ -220,8 +241,9 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
 
     case 'earthquake': {
       const soilIndex = Math.round(actor.params?.soilType ?? 1);
-      const soil = (['hard', 'medium', 'soft'] as const)[Math.max(0, Math.min(2, soilIndex))];
-      const dir = actor.params?.direction ?? 1;
+      const soilOptions = ['hard', 'medium', 'soft', 'very-soft'] as const;
+      const soil = soilOptions[Math.max(0, Math.min(3, soilIndex))];
+      const dir = (actor.params?.direction ?? 1) as 1 | -1;
       return computeEarthquakeLoads(
         state, actor.magnitude,
         actor.params?.distanceKm ?? 20,

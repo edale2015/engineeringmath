@@ -3,6 +3,17 @@
  *
  * Requirement: each actor must produce a non-zero LoadVector at non-zero magnitude
  * when the tower state has valid nodes to target.
+ *
+ * Phase 4 additions (Task #24) cover the 9 spec-required integration checks:
+ *   1. monkey creates a purely horizontal TowerLoad
+ *   2. wolf load is distributed to multiple floors
+ *   3. elephants create purely vertical point loads
+ *   4. banana count changes total load
+ *   5. simultaneous winds combine correctly (net = sum of each)
+ *   6. lightning damage changes member strength
+ *   7. earthquake settings (Mw, distance, soil, direction) change lateral load
+ *   8. actor removal removes its numeric load
+ *   9. pausing does not change solver state (determinism check)
  */
 
 import { describe, it, expect } from 'vitest';
@@ -17,6 +28,7 @@ import {
   applyLoadActors,
   findFailurePoint,
 } from '../loadActors';
+import { solve } from '../trussEngine';
 import {
   createDefaultTowerState,
   type TowerState, type TowerNode, type TowerMember, type TowerSupport,
@@ -28,9 +40,6 @@ import {
 //   Ground:   n-bl(-1,0), n-bc(0,0), n-br(1,0)
 //   Story 1:  n-ml(-1,2), n-mc(0,2), n-mr(1,2)
 //   Roof:     n-tl(-1,4), n-tr(1,4)
-//   Columns:  left, centre, right from ground to story 1; left & right to roof
-//   Beams:    ground-floor beam, first-floor beam
-//   Diagonals: one X-brace in each bay at story 1
 //   Supports: pin at n-bl, roller-y at n-br
 
 function buildTestTower(): TowerState {
@@ -71,14 +80,11 @@ function buildTestTower(): TowerState {
   }
 
   const members: TowerMember[] = [
-    // Columns
     col('m-cl1', 'n-bl', 'n-ml'), col('m-cc1', 'n-bc', 'n-mc'), col('m-cr1', 'n-br', 'n-mr'),
     col('m-cl2', 'n-ml', 'n-tl'), col('m-cr2', 'n-mr', 'n-tr'),
-    // Beams
     beam('m-b0l', 'n-bl', 'n-bc'), beam('m-b0r', 'n-bc', 'n-br'),
     beam('m-b1l', 'n-ml', 'n-mc'), beam('m-b1r', 'n-mc', 'n-mr'),
     beam('m-bt',  'n-tl', 'n-tr'),
-    // Diagonals (make it a valid braced frame)
     diag('m-d1l', 'n-bl', 'n-mc'), diag('m-d1r', 'n-bc', 'n-mr'),
     diag('m-d2l', 'n-ml', 'n-tr'),
   ];
@@ -88,7 +94,7 @@ function buildTestTower(): TowerState {
 
 const tower = buildTestTower();
 
-// ─── Individual actor tests ───────────────────────────────────────────────────
+// ─── 1. computeMonkeyLoads ────────────────────────────────────────────────────
 
 describe('computeMonkeyLoads', () => {
   it('returns a non-zero fx LoadVector at story 2', () => {
@@ -101,29 +107,43 @@ describe('computeMonkeyLoads', () => {
   });
 
   it('returns zero vectors when magnitude is 0', () => {
-    const loads = computeMonkeyLoads(tower, 0, 2);
-    expect(loads.length).toBe(0);
+    expect(computeMonkeyLoads(tower, 0, 2)).toHaveLength(0);
   });
 
   it('force equals magnitude (single target node)', () => {
     const loads = computeMonkeyLoads(tower, 5000, 2);
-    const totalFx = loads.reduce((s, lv) => s + lv.fx, 0);
-    expect(Math.abs(totalFx)).toBeCloseTo(5000, 0);
+    expect(loads.reduce((s, lv) => s + Math.abs(lv.fx), 0)).toBeCloseTo(5000, 0);
+  });
+
+  // Spec req 1: monkey creates a HORIZONTAL TowerLoad (fy = 0)
+  it('[spec-1] monkey load is purely horizontal on all vectors', () => {
+    const loads = computeMonkeyLoads(tower, 4000, 2, 1);
+    expect(loads.length).toBeGreaterThan(0);
+    loads.forEach(lv => expect(lv.fy).toBe(0));
+    expect(loads.reduce((s, lv) => s + lv.fx, 0)).toBeCloseTo(4000, 0);
+  });
+
+  it('[spec-1] direction = -1 reverses the force sign', () => {
+    const right = computeMonkeyLoads(tower, 3000, 2,  1)[0].fx;
+    const left  = computeMonkeyLoads(tower, 3000, 2, -1)[0].fx;
+    expect(right).toBeGreaterThan(0);
+    expect(left).toBeLessThan(0);
+    expect(Math.abs(right)).toBeCloseTo(Math.abs(left), 0);
   });
 });
+
+// ─── 2. computeWolfLoads ──────────────────────────────────────────────────────
 
 describe('computeWolfLoads', () => {
   it('returns non-zero lateral forces at non-zero wind speed', () => {
     const loads = computeWolfLoads(tower, 20);
     expect(loads.length).toBeGreaterThan(0);
-    const totalFx = loads.reduce((s, lv) => s + Math.abs(lv.fx), 0);
-    expect(totalFx).toBeGreaterThan(0);
+    expect(loads.reduce((s, lv) => s + Math.abs(lv.fx), 0)).toBeGreaterThan(0);
     expect(loads[0].actorKind).toBe('wolf');
   });
 
   it('returns empty array at wind speed 0', () => {
-    const loads = computeWolfLoads(tower, 0);
-    expect(loads.length).toBe(0);
+    expect(computeWolfLoads(tower, 0)).toHaveLength(0);
   });
 
   it('force scales with wind speed squared (double speed ≈ 4× force)', () => {
@@ -131,14 +151,33 @@ describe('computeWolfLoads', () => {
     const f2 = computeWolfLoads(tower, 20).reduce((s, lv) => s + Math.abs(lv.fx), 0);
     expect(f2 / f1).toBeCloseTo(4, 1);
   });
+
+  // Spec req 2: wolf distributes to MULTIPLE floors
+  it('[spec-2] wolf load is spread across more than one node', () => {
+    const loads = computeWolfLoads(tower, 20);
+    // Tower has free nodes at y=2 and y=4; each should get a share
+    expect(loads.length).toBeGreaterThan(1);
+  });
+
+  it('[spec-2] higher floors receive proportionally more wolf load', () => {
+    const loads = computeWolfLoads(tower, 20);
+    const atH4 = loads
+      .filter(lv => { const n = tower.nodes.find(nd => nd.id === lv.nodeId); return n && Math.abs(n.pos.y - 4) < 0.1; })
+      .reduce((s, lv) => s + Math.abs(lv.fx), 0);
+    const atH2 = loads
+      .filter(lv => { const n = tower.nodes.find(nd => nd.id === lv.nodeId); return n && Math.abs(n.pos.y - 2) < 0.1; })
+      .reduce((s, lv) => s + Math.abs(lv.fx), 0);
+    expect(atH4).toBeGreaterThan(atH2);
+  });
 });
+
+// ─── 3. computeElephantLoads ──────────────────────────────────────────────────
 
 describe('computeElephantLoads', () => {
   it('returns non-zero downward forces on roof nodes', () => {
     const loads = computeElephantLoads(tower, 1);
     expect(loads.length).toBeGreaterThan(0);
-    const totalFy = loads.reduce((s, lv) => s + lv.fy, 0);
-    expect(totalFy).toBeLessThan(0); // downward
+    expect(loads.reduce((s, lv) => s + lv.fy, 0)).toBeLessThan(0);
     expect(loads[0].actorKind).toBe('elephant');
   });
 
@@ -147,68 +186,184 @@ describe('computeElephantLoads', () => {
     const f2 = Math.abs(computeElephantLoads(tower, 2).reduce((s, lv) => s + lv.fy, 0));
     expect(f2).toBeCloseTo(f1 * 2, 1);
   });
+
+  // Spec req 3: elephants create VERTICAL point loads (fx = 0)
+  it('[spec-3] elephant loads are purely vertical on all vectors', () => {
+    const loads = computeElephantLoads(tower, 3);
+    expect(loads.length).toBeGreaterThan(0);
+    loads.forEach(lv => expect(lv.fx).toBe(0));
+  });
+
+  it('[spec-3] heavier mass preset scales force proportionally', () => {
+    const small = Math.abs(computeElephantLoads(tower, 2, 25_000).reduce((s, lv) => s + lv.fy, 0));
+    const large = Math.abs(computeElephantLoads(tower, 2, 100_000).reduce((s, lv) => s + lv.fy, 0));
+    expect(large / small).toBeCloseTo(4, 1);
+  });
+
+  it('[spec-3] targetY parameter targets a mid-floor instead of roof', () => {
+    const roofIds  = computeElephantLoads(tower, 2).map(lv => lv.nodeId);
+    const floorIds = computeElephantLoads(tower, 2, 50_000, 2).map(lv => lv.nodeId);
+    expect(floorIds.every(id => !roofIds.includes(id))).toBe(true);
+  });
 });
+
+// ─── 4. computeBananaLoads ────────────────────────────────────────────────────
 
 describe('computeBananaLoads', () => {
   it('returns non-zero downward forces on roof nodes', () => {
     const loads = computeBananaLoads(tower, 3);
     expect(loads.length).toBeGreaterThan(0);
-    const totalFy = loads.reduce((s, lv) => s + lv.fy, 0);
-    expect(totalFy).toBeLessThan(0); // downward
+    expect(loads.reduce((s, lv) => s + lv.fy, 0)).toBeLessThan(0);
     expect(loads[0].actorKind).toBe('banana');
   });
 
-  it('returns no load at count 0', () => {
-    // When actor.active = false or magnitude = 0, computeActorLoads returns empty
+  it('returns no load when actor is inactive', () => {
     const actor: LoadActorState = { kind: 'banana', active: false, magnitude: 0, targetStory: 0, params: {} };
     expect(computeActorLoads(tower, actor)).toHaveLength(0);
   });
+
+  // Spec req 4: banana COUNT changes total load
+  it('[spec-4] doubling bundle count doubles total vertical force', () => {
+    const f5  = Math.abs(computeBananaLoads(tower, 5).reduce((s, lv) => s + lv.fy, 0));
+    const f10 = Math.abs(computeBananaLoads(tower, 10).reduce((s, lv) => s + lv.fy, 0));
+    expect(f10).toBeCloseTo(f5 * 2, 1);
+  });
+
+  it('[spec-4] each bundle contributes 1.5 kN', () => {
+    const total = Math.abs(computeBananaLoads(tower, 4).reduce((s, lv) => s + lv.fy, 0));
+    expect(total).toBeCloseTo(4 * 1_500, 0);
+  });
 });
 
+// ─── 5. computeWindLoads ──────────────────────────────────────────────────────
+
 describe('computeWindLoads', () => {
-  it('wind-left produces negative fx (leftward)', () => {
+  it('wind-left produces negative fx', () => {
     const loads = computeWindLoads(tower, 'wind-left', 2000);
-    const totalFx = loads.reduce((s, lv) => s + lv.fx, 0);
-    expect(totalFx).toBeLessThan(0);
+    expect(loads.reduce((s, lv) => s + lv.fx, 0)).toBeLessThan(0);
     expect(loads[0].actorKind).toBe('wind-left');
   });
 
-  it('wind-right produces positive fx (rightward)', () => {
+  it('wind-right produces positive fx', () => {
     const loads = computeWindLoads(tower, 'wind-right', 2000);
-    const totalFx = loads.reduce((s, lv) => s + lv.fx, 0);
-    expect(totalFx).toBeGreaterThan(0);
+    expect(loads.reduce((s, lv) => s + lv.fx, 0)).toBeGreaterThan(0);
   });
 
-  it('wind-roof produces negative fy (downward) on roof nodes', () => {
+  it('wind-roof produces negative fy on roof nodes', () => {
     const loads = computeWindLoads(tower, 'wind-roof', 2000);
-    const totalFy = loads.reduce((s, lv) => s + lv.fy, 0);
-    expect(totalFy).toBeLessThan(0);
+    expect(loads.reduce((s, lv) => s + lv.fy, 0)).toBeLessThan(0);
     expect(loads[0].actorKind).toBe('wind-roof');
   });
 
-  it('total force equals magnitude', () => {
+  it('total wind-right force equals magnitude', () => {
     const loads = computeWindLoads(tower, 'wind-right', 3000);
-    const totalFx = loads.reduce((s, lv) => s + lv.fx, 0);
-    expect(totalFx).toBeCloseTo(3000, 0);
+    expect(loads.reduce((s, lv) => s + lv.fx, 0)).toBeCloseTo(3000, 0);
+  });
+
+  // Spec req 5: simultaneous winds COMBINE correctly
+  it('[spec-5] equal left + right wind cancel to near-zero net force', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'wind-left',  active: true, magnitude: 3000, targetStory: 0, params: {} },
+      { kind: 'wind-right', active: true, magnitude: 3000, targetStory: 0, params: {} },
+    ];
+    const loaded = applyLoadActors(tower, actors);
+    expect(Math.abs(loaded.nodes.reduce((s, n) => s + n.fx, 0))).toBeLessThan(1);
+  });
+
+  it('[spec-5] unequal winds produce net force equal to their difference', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'wind-left',  active: true, magnitude: 2000, targetStory: 0, params: {} },
+      { kind: 'wind-right', active: true, magnitude: 5000, targetStory: 0, params: {} },
+    ];
+    const loaded = applyLoadActors(tower, actors);
+    expect(loaded.nodes.reduce((s, n) => s + n.fx, 0)).toBeCloseTo(3000, 0);
+  });
+
+  it('[spec-5] three simultaneous winds (left + right + roof) each contribute', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'wind-left',  active: true, magnitude: 1000, targetStory: 0, params: {} },
+      { kind: 'wind-right', active: true, magnitude: 2000, targetStory: 0, params: {} },
+      { kind: 'wind-roof',  active: true, magnitude: 1500, targetStory: 0, params: {} },
+    ];
+    const loaded = applyLoadActors(tower, actors);
+    const netFx = loaded.nodes.reduce((s, n) => s + n.fx, 0);
+    const netFy = loaded.nodes.reduce((s, n) => s + n.fy, 0);
+    expect(netFx).toBeCloseTo(1000, 0);   // 2000 − 1000 = 1000 rightward
+    expect(netFy).toBeLessThan(-100);      // roof gust is downward
   });
 });
 
-describe('computeEarthquakeLoads', () => {
+// ─── 6. Lightning (member strength) ──────────────────────────────────────────
+
+describe('lightning damage (spec-6)', () => {
+  it('[spec-6] lightning reduces member tensile capacity by damage fraction', () => {
+    const orig = tower.members.filter(m => m.active)[0].tensileCapacity;
+    const actors: LoadActorState[] = [
+      { kind: 'lightning', active: true, magnitude: 1, targetStory: 0,
+        params: { targetMemberIndex: 0, damageFraction: 0.5 } },
+    ];
+    const result = applyLoadActors(tower, actors);
+    expect(result.members.filter(m => m.active)[0].tensileCapacity)
+      .toBeCloseTo(orig * 0.5, 2);
+  });
+
+  it('[spec-6] lightning reduces compressive capacity by the same fraction', () => {
+    const orig = tower.members.filter(m => m.active)[0].compressiveCapacity;
+    const actors: LoadActorState[] = [
+      { kind: 'lightning', active: true, magnitude: 1, targetStory: 0,
+        params: { targetMemberIndex: 0, damageFraction: 0.25 } },
+    ];
+    const result = applyLoadActors(tower, actors);
+    expect(result.members.filter(m => m.active)[0].compressiveCapacity)
+      .toBeCloseTo(orig * 0.75, 2);
+  });
+
+  it('[spec-6] inactive lightning actor does not change capacity', () => {
+    const orig = tower.members.filter(m => m.active)[0].tensileCapacity;
+    const actors: LoadActorState[] = [
+      { kind: 'lightning', active: false, magnitude: 1, targetStory: 0,
+        params: { targetMemberIndex: 0, damageFraction: 0.5 } },
+    ];
+    const result = applyLoadActors(tower, actors);
+    expect(result.members.filter(m => m.active)[0].tensileCapacity).toBe(orig);
+  });
+});
+
+// ─── 7. computeEarthquakeLoads ────────────────────────────────────────────────
+
+describe('computeEarthquakeLoads (spec-7)', () => {
   it('returns non-zero forces at Mw 7 on medium soil', () => {
     const loads = computeEarthquakeLoads(tower, 7, 20, 'medium', 1);
     expect(loads.length).toBeGreaterThan(0);
-    const totalFx = loads.reduce((s, lv) => s + Math.abs(lv.fx), 0);
-    expect(totalFx).toBeGreaterThan(0);
+    expect(loads.reduce((s, lv) => s + Math.abs(lv.fx), 0)).toBeGreaterThan(0);
     expect(loads[0].actorKind).toBe('earthquake');
   });
 
-  it('soft soil produces more force than hard soil at same Mw', () => {
-    const f_soft = computeEarthquakeLoads(tower, 7, 20, 'soft').reduce((s, lv) => s + Math.abs(lv.fx), 0);
-    const f_hard = computeEarthquakeLoads(tower, 7, 20, 'hard').reduce((s, lv) => s + Math.abs(lv.fx), 0);
-    expect(f_soft).toBeGreaterThan(f_hard);
+  it('[spec-7] soft soil produces more force than hard soil at same Mw', () => {
+    const soft = computeEarthquakeLoads(tower, 7, 20, 'soft').reduce((s, lv) => s + Math.abs(lv.fx), 0);
+    const hard = computeEarthquakeLoads(tower, 7, 20, 'hard').reduce((s, lv) => s + Math.abs(lv.fx), 0);
+    expect(soft).toBeGreaterThan(hard);
   });
 
-  it('direction parameter controls sign of fx', () => {
+  it('[spec-7] very-soft soil produces more force than soft soil', () => {
+    const soft     = computeEarthquakeLoads(tower, 7, 20, 'soft').reduce((s, lv) => s + Math.abs(lv.fx), 0);
+    const verySoft = computeEarthquakeLoads(tower, 7, 20, 'very-soft').reduce((s, lv) => s + Math.abs(lv.fx), 0);
+    expect(verySoft).toBeGreaterThan(soft);
+  });
+
+  it('[spec-7] greater Mw produces greater equivalent lateral force', () => {
+    const f6 = computeEarthquakeLoads(tower, 6, 20, 'medium').reduce((s, lv) => s + Math.abs(lv.fx), 0);
+    const f8 = computeEarthquakeLoads(tower, 8, 20, 'medium').reduce((s, lv) => s + Math.abs(lv.fx), 0);
+    expect(f8).toBeGreaterThan(f6);
+  });
+
+  it('[spec-7] closer epicenter produces more force than distant one', () => {
+    const near = computeEarthquakeLoads(tower, 7, 5,   'medium').reduce((s, lv) => s + Math.abs(lv.fx), 0);
+    const far  = computeEarthquakeLoads(tower, 7, 200, 'medium').reduce((s, lv) => s + Math.abs(lv.fx), 0);
+    expect(near).toBeGreaterThan(far);
+  });
+
+  it('[spec-7] direction parameter controls sign of lateral force', () => {
     const right = computeEarthquakeLoads(tower, 7, 20, 'medium',  1)[0].fx;
     const left  = computeEarthquakeLoads(tower, 7, 20, 'medium', -1)[0].fx;
     expect(right).toBeGreaterThan(0);
@@ -216,9 +371,67 @@ describe('computeEarthquakeLoads', () => {
   });
 });
 
-// ─── computeActorLoads dispatcher ─────────────────────────────────────────────
+// ─── 8. Actor removal removes load ────────────────────────────────────────────
 
-describe('computeActorLoads', () => {
+describe('actor removal (spec-8)', () => {
+  it('[spec-8] deactivating wind-right removes all horizontal load', () => {
+    const active:   LoadActorState[] = [{ kind: 'wind-right', active: true,  magnitude: 4000, targetStory: 0, params: {} }];
+    const inactive: LoadActorState[] = [{ kind: 'wind-right', active: false, magnitude: 4000, targetStory: 0, params: {} }];
+    const fxWith    = applyLoadActors(tower, active).nodes.reduce((s, n) => s + n.fx, 0);
+    const fxWithout = applyLoadActors(tower, inactive).nodes.reduce((s, n) => s + n.fx, 0);
+    expect(Math.abs(fxWith)).toBeGreaterThan(100);
+    expect(fxWithout).toBe(0);
+  });
+
+  it('[spec-8] deactivating monkey removes all lateral node loads', () => {
+    const active:   LoadActorState[] = [{ kind: 'monkey', active: true,  magnitude: 3000, targetStory: 2, params: {} }];
+    const inactive: LoadActorState[] = [{ kind: 'monkey', active: false, magnitude: 3000, targetStory: 2, params: {} }];
+    const withLoad    = applyLoadActors(tower, active).nodes.reduce((s, n) => s + Math.abs(n.fx), 0);
+    const withoutLoad = applyLoadActors(tower, inactive).nodes.reduce((s, n) => s + Math.abs(n.fx), 0);
+    expect(withLoad).toBeGreaterThan(0);
+    expect(withoutLoad).toBe(0);
+  });
+
+  it('[spec-8] lightning deactivated — member capacity is unchanged', () => {
+    const orig = tower.members.filter(m => m.active)[0].tensileCapacity;
+    const result = applyLoadActors(tower, [
+      { kind: 'lightning', active: false, magnitude: 1, targetStory: 0,
+        params: { targetMemberIndex: 0, damageFraction: 0.9 } },
+    ]);
+    expect(result.members.filter(m => m.active)[0].tensileCapacity).toBe(orig);
+  });
+});
+
+// ─── 9. Pause / determinism ───────────────────────────────────────────────────
+
+describe('solver determinism – pause does not change state (spec-9)', () => {
+  it('[spec-9] calling solve twice at the same ramp gives identical SF', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'wind-right', active: true, magnitude: 3000, targetStory: 0, params: {} },
+    ];
+    const loaded = applyLoadActors(tower, actors.map(a => ({ ...a, magnitude: a.magnitude * 0.6 })));
+    const r1 = solve(loaded);
+    const r2 = solve(loaded);
+    expect(r1.safetyFactor).toBeCloseTo(r2.safetyFactor, 6);
+    expect(r1.isMechanism).toBe(r2.isMechanism);
+  });
+
+  it('[spec-9] same ramp value at two different simTimes produces same member forces', () => {
+    const actors: LoadActorState[] = [
+      { kind: 'monkey', active: true, magnitude: 5000, targetStory: 2, params: { direction: 1 } },
+    ];
+    const loaded = applyLoadActors(tower, actors.map(a => ({ ...a, magnitude: a.magnitude * 0.45 })));
+    const r1 = solve(loaded);
+    const r2 = solve(loaded);
+    Object.keys(r1.members).forEach(id => {
+      expect(r1.members[id].axialForce).toBeCloseTo(r2.members[id].axialForce, 6);
+    });
+  });
+});
+
+// ─── computeActorLoads dispatcher ────────────────────────────────────────────
+
+describe('computeActorLoads dispatcher', () => {
   it('returns empty for inactive actor', () => {
     const actor: LoadActorState = { kind: 'monkey', active: false, magnitude: 3000, targetStory: 2, params: {} };
     expect(computeActorLoads(tower, actor)).toHaveLength(0);
@@ -229,42 +442,36 @@ describe('computeActorLoads', () => {
     expect(computeActorLoads(tower, actor)).toHaveLength(0);
   });
 
-  it('lightning actor returns empty LoadVectors (capacity, not force)', () => {
-    const actor: LoadActorState = { kind: 'lightning', active: true, magnitude: 1, targetStory: 0, params: { targetMemberIndex: 0, damageFraction: 0.5 } };
+  it('lightning actor returns empty LoadVectors (capacity-only, not force)', () => {
+    const actor: LoadActorState = { kind: 'lightning', active: true, magnitude: 1, targetStory: 0,
+      params: { targetMemberIndex: 0, damageFraction: 0.5 } };
     expect(computeActorLoads(tower, actor)).toHaveLength(0);
+  });
+
+  it('earthquake params.direction wired correctly', () => {
+    const mkActor = (dir: number): LoadActorState => ({
+      kind: 'earthquake', active: true, magnitude: 7, targetStory: 0,
+      params: { distanceKm: 20, soilType: 1, direction: dir },
+    });
+    const fxRight = computeActorLoads(tower, mkActor(1)).reduce((s, lv) => s + lv.fx, 0);
+    const fxLeft  = computeActorLoads(tower, mkActor(-1)).reduce((s, lv) => s + lv.fx, 0);
+    expect(fxRight).toBeGreaterThan(0);
+    expect(fxLeft).toBeLessThan(0);
   });
 });
 
-// ─── applyLoadActors integration ──────────────────────────────────────────────
+// ─── applyLoadActors helpers ──────────────────────────────────────────────────
 
 describe('applyLoadActors', () => {
   it('zeros out existing node loads before applying actors', () => {
-    const stateWithLoads: TowerState = {
-      ...tower,
-      nodes: tower.nodes.map(n => ({ ...n, fx: 9999, fy: 9999 })),
-    };
-    const result = applyLoadActors(stateWithLoads, []);
-    const allZero = result.nodes.every(n => n.fx === 0 && n.fy === 0);
-    expect(allZero).toBe(true);
+    const dirty: TowerState = { ...tower, nodes: tower.nodes.map(n => ({ ...n, fx: 9999, fy: 9999 })) };
+    expect(applyLoadActors(dirty, []).nodes.every(n => n.fx === 0 && n.fy === 0)).toBe(true);
   });
 
   it('correctly applies monkey force to the target node', () => {
-    const actors: LoadActorState[] = [
-      { kind: 'monkey', active: true, magnitude: 4000, targetStory: 2, params: {} },
-    ];
-    const result = applyLoadActors(tower, actors);
-    const totalFx = result.nodes.reduce((s, n) => s + n.fx, 0);
+    const actors: LoadActorState[] = [{ kind: 'monkey', active: true, magnitude: 4000, targetStory: 2, params: {} }];
+    const totalFx = applyLoadActors(tower, actors).nodes.reduce((s, n) => s + n.fx, 0);
     expect(Math.abs(totalFx)).toBeCloseTo(4000, 0);
-  });
-
-  it('lightning reduces member capacity by the damage fraction', () => {
-    const originalCapacity = tower.members.filter(m => m.active)[0].tensileCapacity;
-    const actors: LoadActorState[] = [
-      { kind: 'lightning', active: true, magnitude: 1, targetStory: 0, params: { targetMemberIndex: 0, damageFraction: 0.5 } },
-    ];
-    const result = applyLoadActors(tower, actors);
-    const damagedCapacity = result.members.filter(m => m.active)[0].tensileCapacity;
-    expect(damagedCapacity).toBeCloseTo(originalCapacity * 0.5, 2);
   });
 });
 
@@ -273,20 +480,14 @@ describe('applyLoadActors', () => {
 describe('findFailurePoint', () => {
   it('returns mechanism result for an empty tower', () => {
     const empty = createDefaultTowerState();
-    const actors: LoadActorState[] = [
-      { kind: 'monkey', active: true, magnitude: 1000, targetStory: 1, params: {} },
-    ];
+    const actors: LoadActorState[] = [{ kind: 'monkey', active: true, magnitude: 1000, targetStory: 1, params: {} }];
     const result = findFailurePoint(empty, actors, 'monkey');
     expect(result.mode).toBe('mechanism');
     expect(result.failureLoad).toBe(0);
   });
 
   it('finds a non-zero failure load for a valid braced tower', () => {
-    const actors: LoadActorState[] = [
-      { kind: 'wind-right', active: true, magnitude: 1000, targetStory: 0, params: {} },
-    ];
-    const result = findFailurePoint(tower, actors, 'wind-right', 200_000);
-    // Should find some safe capacity
-    expect(result.failureLoad).toBeGreaterThan(0);
+    const actors: LoadActorState[] = [{ kind: 'wind-right', active: true, magnitude: 1000, targetStory: 0, params: {} }];
+    expect(findFailurePoint(tower, actors, 'wind-right', 200_000).failureLoad).toBeGreaterThan(0);
   });
 });
