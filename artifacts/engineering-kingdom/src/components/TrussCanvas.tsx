@@ -144,9 +144,11 @@ interface TrussCanvasProps {
   towerHook: UseTowerStateReturn;
   /** Called whenever the solver produces a new result (or null when the structure is empty/cleared). */
   onSolverResult?: (result: SolverResult | null) => void;
+  /** Member id highlighted from MathTab formula click; renders a teal glow ring. */
+  highlightedMathId?: string | null;
 }
 
-export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasProps) {
+export default function TrussCanvas({ towerHook, onSolverResult, highlightedMathId }: TrussCanvasProps) {
   const { state, dispatch, undo, redo, canUndo, canRedo } = towerHook;
   const svgRef = useRef<SVGSVGElement>(null);
   const [mode, setMode] = useState<Mode>({ kind: 'idle' });
@@ -563,8 +565,15 @@ export default function TrussCanvas({ towerHook, onSolverResult }: TrussCanvasPr
     const col = memberColor(m);
     const sw = KIND_STROKE[m.kind] + (m.layers - 1) * 2;
     const isGhost = m.isGhost || isGhostPreview;
+    const isMathHighlighted = !isGhost && highlightedMathId === m.id;
     return (
       <g key={m.id} onClick={() => !isGhost && selectMember(m.id)} style={{ cursor: isGhost ? 'pointer' : 'pointer' }}>
+        {/* Math-highlight glow ring (from MathTab formula click) */}
+        {isMathHighlighted && (
+          <line x1={pA.x} y1={pA.y} x2={pB.x} y2={pB.y}
+            stroke="#06b6d4" strokeWidth={sw + 10} opacity={0.45}
+            strokeLinecap="round" />
+        )}
         {/* Selection halo */}
         {isSelected && (
           <line x1={pA.x} y1={pA.y} x2={pB.x} y2={pB.y}

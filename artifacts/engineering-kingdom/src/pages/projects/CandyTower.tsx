@@ -27,6 +27,8 @@ export default function CandyTower() {
   const towerHook = useTowerState(demoState, isDemo ? undefined : 'candy-tower-design');
   const { state } = towerHook;
   const [solverResult, setSolverResult] = useState<SolverResult | null>(null);
+  /** Member id that MathTab has asked to glow in the canvas, or null. */
+  const [highlightedMathId, setHighlightedMathId] = useState<string | null>(null);
 
   /**
    * Eagerly compute the solver result whenever the tower state changes.
@@ -83,10 +85,18 @@ export default function CandyTower() {
         <TrussCanvas
           towerHook={towerHook}
           onSolverResult={handleSolverResult}
+          highlightedMathId={highlightedMathId}
         />
       }
       testTab={<TestTab towerState={state} />}
-      mathTab={<MathTab towerState={state} solverResult={solverResult} />}
+      mathTab={
+        <MathTab
+          towerState={state}
+          solverResult={solverResult}
+          onHighlight={setHighlightedMathId}
+          highlightedMathId={highlightedMathId}
+        />
+      }
       workedExampleTab={<WorkedExampleTab towerState={state} solverResult={solverResult} />}
       calculusTab={<CalculusTab towerState={state} solverResult={solverResult} />}
       optimizeTab={<OptimizeTab towerState={state} solverResult={solverResult} />}
