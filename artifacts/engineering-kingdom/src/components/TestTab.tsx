@@ -1230,7 +1230,7 @@ export default function TestTab({ towerState }: TestTabProps) {
           Load Path
         </button>
         <button onClick={handleFindFailure}
-          disabled={failureSearching || !actors.some(a => a.active)}
+          disabled={failureSearching || !hasStructure}
           className="px-2.5 py-1.5 rounded-lg bg-red-500 text-white font-bold text-sm disabled:opacity-40 hover:bg-red-600 transition">
           {failureSearching ? 'Searching...' : 'Find Failure'}
         </button>

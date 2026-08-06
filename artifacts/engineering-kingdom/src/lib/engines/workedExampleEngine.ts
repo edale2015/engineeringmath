@@ -611,7 +611,7 @@ function genSupportReaction(state: TowerState, solverResult: SolverResult, windF
       emoji: '🌀',
       content: `The horizontal reaction creates an overturning moment. The support spacing creates a resisting moment.`,
       math: `M_overturning = ${(solverResult.overturningMoment / 1000).toFixed(1)} kN·m\nM_resisting   = ${(solverResult.resistingMoment / 1000).toFixed(1)} kN·m\nStability ratio = ${solverResult.overturningMoment > 0 ? (solverResult.resistingMoment / solverResult.overturningMoment).toFixed(2) : '∞'}`,
-      result: solverResult.resistingMoment >= solverResult.overturningMoment ? 'STABLE ✅' : 'UNSTABLE ❌',
+      result: SF >= 1 ? 'STABLE ✅' : 'UNSTABLE ❌',
       highlight: 'SF',
     },
     {
