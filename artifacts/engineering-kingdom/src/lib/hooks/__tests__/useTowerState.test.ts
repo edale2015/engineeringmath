@@ -250,3 +250,66 @@ describe('useTowerState — reset', () => {
     expect(result.current.state.activeDollId).toBe('before-reset');
   });
 });
+
+describe('useTowerState — localStorage persistence', () => {
+  const STORAGE_KEY = 'test-tower-persist';
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('loads initial state from localStorage when storageKey is provided', () => {
+    const saved = stateWithLabel('from-storage');
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+
+    const { result } = renderHook(() => useTowerState(undefined, STORAGE_KEY));
+    expect(result.current.state.activeDollId).toBe('from-storage');
+  });
+
+  it('saves state to localStorage on every dispatch', () => {
+    const { result } = renderHook(() => useTowerState(undefined, STORAGE_KEY));
+
+    act(() => { result.current.dispatch(stateWithLabel('dispatched')); });
+
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as TowerState | null;
+    expect(stored).not.toBeNull();
+    expect(stored!.activeDollId).toBe('dispatched');
+  });
+
+  it('state survives a simulated page reload — new hook instance reads from storage', () => {
+    // First "session": build a tower and dispatch a state
+    const { result: session1 } = renderHook(() => useTowerState(undefined, STORAGE_KEY));
+    act(() => { session1.current.dispatch(stateWithLabel('persisted-tower')); });
+
+    // Simulate reload: create a fresh hook instance with the same key
+    const { result: session2 } = renderHook(() => useTowerState(undefined, STORAGE_KEY));
+    expect(session2.current.state.activeDollId).toBe('persisted-tower');
+  });
+
+  it('undo after reload works — reload loads storage, undo can revert further dispatches', () => {
+    // Session 1: persist a state
+    const { result: session1 } = renderHook(() => useTowerState(undefined, STORAGE_KEY));
+    act(() => { session1.current.dispatch(stateWithLabel('base')); });
+
+    // Session 2 (reload): loaded state is the base; dispatch another change then undo it
+    const { result: session2 } = renderHook(() => useTowerState(undefined, STORAGE_KEY));
+    expect(session2.current.state.activeDollId).toBe('base');
+
+    act(() => { session2.current.dispatch(stateWithLabel('on-top')); });
+    expect(session2.current.state.activeDollId).toBe('on-top');
+
+    act(() => { session2.current.undo(); });
+    expect(session2.current.state.activeDollId).toBe('base');
+  });
+
+  it('reset persists the default state to localStorage', () => {
+    const { result } = renderHook(() => useTowerState(undefined, STORAGE_KEY));
+    act(() => { result.current.dispatch(stateWithLabel('dirty')); });
+    act(() => { result.current.reset(); });
+
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as TowerState | null;
+    expect(stored).not.toBeNull();
+    // After reset, the stored state should be the default (no activeDollId)
+    expect(stored!.activeDollId).toBeNull();
+  });
+});
