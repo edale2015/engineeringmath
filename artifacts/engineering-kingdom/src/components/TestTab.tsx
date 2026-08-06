@@ -1,10 +1,17 @@
 /**
  * TestTab.tsx — Animated test panel for the Candy Tower project.
  *
- * Phase 4 — Task #24: every load actor exposes all spec-required parameters
- * (story/floor selector, push direction, gust variation, elephant count + mass preset,
- * banana count + floor, lightning target + damage fraction, earthquake Mw + distance +
- * soil type + direction).  Each actor follows a discrete animation-phase state machine.
+ * Phase 5 — Task #25: Progressive deformation, Stress Vision & failure animation.
+ *
+ * New in this phase:
+ *   - Timeline scrubber (interactive, drag to any load %)
+ *   - Step Back; Speed x0.5 / x1 / x2
+ *   - Stress Vision: 5-band utilization colour coding + member click detail panel
+ *   - Load Path view: glow scaled by axial force + support reaction arrows
+ *   - Progressive failure sequence: 10 visual stages, cascade failures, report card
+ *   - Candy-themed failure effects (per material)
+ *   - Displacement shown in true mm + visual scale factor
+ *   - Reduced-motion aware throughout
  */
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
@@ -17,16 +24,40 @@ import {
   applyLoadActors, computeActorLoads, findFailurePoint,
 } from '@/lib/engines/loadActors';
 import { solve } from '@/lib/engines/trussEngine';
-import type { TowerState, SolverResult, LoadActorState, FailureResult } from '@/lib/engines/towerModel';
+import type {
+  TowerState, SolverResult, LoadActorState, FailureResult, MaterialDefinition,
+} from '@/lib/engines/towerModel';
 
-// ─── Constants ─────────────────────────────────────────────────────────────────
+// ─── Constants ──────────────────────────────────────────────────────────────
 const RAMP_DURATION_S = 8;
-const TICK_MS = 100;
-const DISP_MAGNIFICATION = 120;
+const TICK_MS         = 100;
+const DISP_MAG_DEFAULT = 120;   // visual magnification for node displacement
 
-// ─── Animation phase helpers ───────────────────────────────────────────────────
-type AnimPhase = 'idle' | 'approaching' | 'preparing' | 'acting' | 'reacting';
+/** Duration (ms) of each of the 10 failure-sequence stages. */
+const FAILURE_STAGE_MS = [350, 300, 300, 500, 400, 600, 250, 350, 500, 300];
 
+// ─── Types ──────────────────────────────────────────────────────────────────
+type AnimPhase  = 'idle' | 'approaching' | 'preparing' | 'acting' | 'reacting';
+type SimPhase   = 'idle' | 'playing' | 'warning' | 'failed' | 'safe';
+type SpeedOpt   = 0.5 | 1 | 2;
+
+/** Progressive failure sequence state. */
+interface FailSeqState {
+  /** 0–9: which visual stage we are in (see FAILURE_STAGE_MS). */
+  stage: number;
+  /** Member currently being failed. */
+  activeId: string;
+  /** Accumulated failed member ids across all cascade cycles. */
+  allFailedIds: string[];
+  /** Tower state with all failed-so-far members inactive. */
+  cascadeTower: TowerState;
+  /** Solver result on the cascade tower. */
+  cascadeResult: SolverResult | null;
+  /** Whether the final outcome is determined. */
+  outcome: 'in_progress' | 'collapsed' | 'damaged_stable';
+}
+
+// ─── Animation phase helper ──────────────────────────────────────────────────
 function actorPhase(ramp: number, isPlaying: boolean): AnimPhase {
   if (!isPlaying && ramp === 0) return 'idle';
   if (ramp < 0.15) return 'approaching';
@@ -35,7 +66,7 @@ function actorPhase(ramp: number, isPlaying: boolean): AnimPhase {
   return 'reacting';
 }
 
-// ─── Derived story list from tower ────────────────────────────────────────────
+// ─── Story levels ────────────────────────────────────────────────────────────
 function getStoryLevels(state: TowerState): number[] {
   const sup = new Set(state.supports.map(s => s.nodeId));
   const freeYs = state.nodes
@@ -44,7 +75,7 @@ function getStoryLevels(state: TowerState): number[] {
   return [...new Set(freeYs)].sort((a, b) => a - b);
 }
 
-// ─── Default actors with full params ──────────────────────────────────────────
+// ─── Default actors ──────────────────────────────────────────────────────────
 function defaultActors(): LoadActorState[] {
   return [
     { kind: 'monkey',     active: false, magnitude: 3_000, targetStory: 2,
@@ -52,9 +83,9 @@ function defaultActors(): LoadActorState[] {
     { kind: 'wolf',       active: false, magnitude: 20,    targetStory: 0,
       params: { direction: 1, gusting: 0 } },
     { kind: 'elephant',   active: false, magnitude: 1,     targetStory: 0,
-      params: { massPreset: 1, floor: -1 } },          // -1 = roof
+      params: { massPreset: 1, floor: -1 } },
     { kind: 'banana',     active: false, magnitude: 5,     targetStory: 0,
-      params: { floor: -1 } },                          // -1 = roof
+      params: { floor: -1 } },
     { kind: 'wind-left',  active: false, magnitude: 2_000, targetStory: 0, params: {} },
     { kind: 'wind-right', active: false, magnitude: 2_000, targetStory: 0, params: {} },
     { kind: 'wind-roof',  active: false, magnitude: 1_500, targetStory: 0, params: {} },
@@ -65,25 +96,47 @@ function defaultActors(): LoadActorState[] {
   ];
 }
 
-// ─── Actor metadata ────────────────────────────────────────────────────────────
+// ─── Actor metadata ───────────────────────────────────────────────────────────
 const ACTOR_META: Record<string, {
   emoji: string; label: string; unit: string; min: number; max: number; step: number;
 }> = {
-  'monkey':     { emoji: '🐒', label: 'Monkey Push',   unit: 'N',   min: 100,  max: 15_000, step: 100 },
-  'wolf':       { emoji: '🐺', label: 'Wolf Wind',     unit: 'm/s', min: 1,    max: 40,     step: 1   },
-  'elephant':   { emoji: '🐘', label: 'Elephants',     unit: '×',   min: 1,    max: 6,      step: 1   },
-  'banana':     { emoji: '🍌', label: 'Banana Cargo',  unit: '×',   min: 1,    max: 12,     step: 1   },
-  'wind-left':  { emoji: '🌬️', label: 'Wind ←',       unit: 'N',   min: 100,  max: 20_000, step: 100 },
-  'wind-right': { emoji: '💨', label: 'Wind →',       unit: 'N',   min: 100,  max: 20_000, step: 100 },
-  'wind-roof':  { emoji: '🌀', label: 'Roof Gust ↓',  unit: 'N',   min: 100,  max: 10_000, step: 100 },
-  'earthquake': { emoji: '🌍', label: 'Earthquake',   unit: 'Mw',  min: 4,    max: 9,      step: 0.1 },
-  'lightning':  { emoji: '⚡', label: 'Lightning',    unit: '%',   min: 10,   max: 90,     step: 5   },
+  'monkey':     { emoji: '🐒', label: 'Monkey Push',  unit: 'N',   min: 100,  max: 15_000, step: 100 },
+  'wolf':       { emoji: '🐺', label: 'Wolf Wind',    unit: 'm/s', min: 1,    max: 40,     step: 1   },
+  'elephant':   { emoji: '🐘', label: 'Elephants',    unit: 'x',   min: 1,    max: 6,      step: 1   },
+  'banana':     { emoji: '🍌', label: 'Banana Cargo', unit: 'x',   min: 1,    max: 12,     step: 1   },
+  'wind-left':  { emoji: '🌬️', label: 'Wind Left',   unit: 'N',   min: 100,  max: 20_000, step: 100 },
+  'wind-right': { emoji: '💨', label: 'Wind Right',   unit: 'N',   min: 100,  max: 20_000, step: 100 },
+  'wind-roof':  { emoji: '🌀', label: 'Roof Gust',   unit: 'N',   min: 100,  max: 10_000, step: 100 },
+  'earthquake': { emoji: '🌍', label: 'Earthquake',  unit: 'Mw',  min: 4,    max: 9,      step: 0.1 },
+  'lightning':  { emoji: '⚡', label: 'Lightning',   unit: '%',   min: 10,   max: 90,     step: 5   },
 };
 
-const SOIL_LABELS = ['Rock (hard)', 'Firm soil', 'Soft soil', 'Very soft'];
-const MASS_LABELS = ['Small (25 kN)', 'Medium (50 kN)', 'Large (100 kN)'];
+const SOIL_LABELS  = ['Rock (hard)', 'Firm soil', 'Soft soil', 'Very soft'];
+const MASS_LABELS  = ['Small (25 kN)', 'Medium (50 kN)', 'Large (100 kN)'];
 
-// ─── Deformed SVG helper ───────────────────────────────────────────────────────
+// ─── Colour helpers ───────────────────────────────────────────────────────────
+
+/** 5-band utilization colour for Stress Vision and default member coloring. */
+export function utilColor(util: number): string {
+  if (util >= 1.0)  return '#7f1d1d'; // dark-red — failed
+  if (util >= 0.95) return '#dc2626'; // red — critical
+  if (util >= 0.8)  return '#f97316'; // orange — warning
+  if (util >= 0.5)  return '#eab308'; // yellow — loaded
+  return '#22c55e';                   // green — safe
+}
+
+/** Material colour from the tower's material list. */
+function materialColor(materialId: string, materials: MaterialDefinition[]): string {
+  return materials.find(m => m.id === materialId)?.colour ?? '#94a3b8';
+}
+
+/** Load-path stroke opacity scaled by fraction of max axial force. */
+function loadPathOpacity(axial: number, maxAxial: number): number {
+  if (maxAxial <= 0 || axial === 0) return 0;
+  return 0.15 + 0.75 * Math.min(1, Math.abs(axial) / maxAxial);
+}
+
+// ─── Deformed SVG helper ──────────────────────────────────────────────────────
 function deformedSVG(
   nodeId: string, base: TowerState, result: SolverResult | null, mag: number,
 ): { x: number; y: number } {
@@ -94,31 +147,153 @@ function deformedSVG(
   return modelToSVG({ x: node.pos.x + disp.x * mag, y: node.pos.y + disp.y * mag });
 }
 
-// ─── Utilization → color ───────────────────────────────────────────────────────
-function utilColor(util: number): string {
-  if (util >= 1.0) return '#dc2626';
-  if (util >= 0.8) return '#f97316';
-  if (util >= 0.5) return '#eab308';
-  return '#22c55e';
-}
-
-// ─── Crack overlay ─────────────────────────────────────────────────────────────
-function CrackOverlay({ x1, y1, x2, y2 }: { x1: number; y1: number; x2: number; y2: number }) {
+// ─── SVG: Crack overlay ───────────────────────────────────────────────────────
+function CrackOverlay({ x1, y1, x2, y2, grow = 1 }: {
+  x1: number; y1: number; x2: number; y2: number; grow?: number;
+}) {
   const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-  const dx = (x2 - x1) * 0.12, dy = (y2 - y1) * 0.12;
+  const dx = (x2 - x1) * 0.15 * grow, dy = (y2 - y1) * 0.15 * grow;
   return (
     <g>
-      <line x1={x1} y1={y1} x2={mx - dy} y2={my + dx} stroke="#fff" strokeWidth="3" strokeLinecap="round" />
-      <line x1={mx - dy} y1={my + dx} x2={mx + dy} y2={my - dx} stroke="#fff" strokeWidth="3" strokeLinecap="round" />
-      <line x1={mx + dy} y1={my - dx} x2={x2} y2={y2} stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+      <line x1={x1} y1={y1} x2={mx - dy} y2={my + dx} stroke="#fff" strokeWidth={2.5} strokeLinecap="round" />
+      <line x1={mx - dy} y1={my + dx} x2={mx + dy} y2={my - dx} stroke="#fff" strokeWidth={2.5} strokeLinecap="round" />
+      <line x1={mx + dy} y1={my - dx} x2={x2} y2={y2} stroke="#fff" strokeWidth={2.5} strokeLinecap="round" />
+      {grow > 1.5 && (
+        <>
+          <line x1={mx - dy * 0.5} y1={my + dx * 0.5} x2={mx - dy * 1.5} y2={my - dx} stroke="#fff" strokeWidth={1.5} strokeLinecap="round" />
+          <line x1={mx + dy * 0.5} y1={my - dx * 0.5} x2={mx + dy * 1.5} y2={my + dx} stroke="#fff" strokeWidth={1.5} strokeLinecap="round" />
+        </>
+      )}
     </g>
   );
 }
 
-// ─── Per-floor wind arrows ─────────────────────────────────────────────────────
-function WindFloorArrows({
-  actors, state, ramp,
-}: { actors: LoadActorState[]; state: TowerState; ramp: number }) {
+// ─── SVG: Candy failure effect (per material) ─────────────────────────────────
+function CandyFailureEffect({ x1, y1, x2, y2, materialId, stage }: {
+  x1: number; y1: number; x2: number; y2: number;
+  materialId: string; stage: number;
+}) {
+  const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+
+  if (materialId === 'marshmallow') {
+    // Marshmallow squish: scale pulse
+    const s = stage >= 5 ? 1.4 - stage * 0.06 : 1 + Math.sin(stage * 1.2) * 0.2;
+    return (
+      <ellipse cx={mx} cy={my} rx={12 * s} ry={8 / Math.max(0.5, s)}
+        fill="#FFF5E4" opacity={Math.max(0, 1 - (stage - 5) * 0.15)} />
+    );
+  }
+  if (materialId === 'licorice') {
+    // Licorice stretch: elongate along member axis
+    const stretch = 1 + stage * 0.15;
+    const dx = (x2 - x1) * stretch, dy = (y2 - y1) * stretch;
+    return (
+      <line x1={mx - dx / 2} y1={my - dy / 2} x2={mx + dx / 2} y2={my + dy / 2}
+        stroke="#2D1B4E" strokeWidth={3} strokeDasharray={`${stage * 4},${stage * 2}`}
+        opacity={Math.max(0, 1 - (stage - 6) * 0.2)} />
+    );
+  }
+  if (materialId === 'wafer-stick') {
+    // Wafer crumble: scattered small rectangles
+    return (
+      <g opacity={Math.max(0, 1 - (stage - 4) * 0.12)}>
+        {[0, 1, 2, 3, 4].map(i => (
+          <rect key={i} x={mx + (i - 2) * 7 + Math.sin(stage + i) * 4}
+            y={my - stage * 2 - i * 3} width={5} height={3}
+            fill="#F5DEB3" rx={1} opacity={0.8} />
+        ))}
+      </g>
+    );
+  }
+  if (materialId === 'gummy-bear') {
+    // Gummy wobble: rotation
+    const angle = Math.sin(stage * 1.8) * (8 + stage * 3);
+    return (
+      <text x={mx} y={my} fontSize="16" textAnchor="middle"
+        style={{ transform: `rotate(${angle}deg)`, transformOrigin: `${mx}px ${my}px` }}
+        opacity={Math.max(0, 1 - (stage - 6) * 0.2)}>
+        🐻
+      </text>
+    );
+  }
+  // Default (candy-cane, chocolate): crack with glow
+  const dashLen = Math.max(2, 20 - stage * 2);
+  return (
+    <g>
+      <line x1={x1} y1={y1} x2={x2} y2={y2}
+        stroke="#fff7" strokeWidth={8}
+        strokeDasharray={`${dashLen},${dashLen / 2}`}
+        opacity={Math.max(0, 0.8 - (stage - 5) * 0.1)} />
+    </g>
+  );
+}
+
+// ─── SVG: Support reaction arrows ─────────────────────────────────────────────
+function SupportReactionArrows({ state, result }: {
+  state: TowerState; result: SolverResult | null;
+}) {
+  if (!result || result.isMechanism) return null;
+  const arrows: ReactNode[] = [];
+  for (const sp of state.supports) {
+    const r = result.reactions[sp.id];
+    if (!r) continue;
+    const node = state.nodes.find(n => n.id === sp.nodeId);
+    if (!node) continue;
+    const pos = modelToSVG(node.pos);
+    const rx = r.x, ry = r.y;
+    // Horizontal reaction
+    if (Math.abs(rx) > 10) {
+      const dir = rx > 0 ? 1 : -1;
+      const len = Math.min(40, Math.abs(rx) / 500);
+      arrows.push(
+        <g key={`${sp.id}-rx`}>
+          <line
+            x1={pos.x} y1={pos.y}
+            x2={pos.x + dir * len} y2={pos.y}
+            stroke="#0891b2" strokeWidth={2} markerEnd="url(#arrow-react)"
+          />
+          <text x={pos.x + dir * (len + 4)} y={pos.y - 4}
+            fontSize="8" fill="#0891b2" textAnchor={dir > 0 ? 'start' : 'end'} fontWeight="600">
+            {(Math.abs(rx) / 1000).toFixed(1)}kN
+          </text>
+        </g>,
+      );
+    }
+    // Vertical reaction
+    if (Math.abs(ry) > 10) {
+      const dir = ry > 0 ? -1 : 1; // SVG y is flipped
+      const len = Math.min(40, Math.abs(ry) / 500);
+      arrows.push(
+        <g key={`${sp.id}-ry`}>
+          <line
+            x1={pos.x} y1={pos.y}
+            x2={pos.x} y2={pos.y + dir * len}
+            stroke="#7c3aed" strokeWidth={2} markerEnd="url(#arrow-react)"
+          />
+          <text x={pos.x + 5} y={pos.y + dir * (len / 2)}
+            fontSize="8" fill="#7c3aed" textAnchor="start" fontWeight="600">
+            {(Math.abs(ry) / 1000).toFixed(1)}kN
+          </text>
+        </g>,
+      );
+    }
+  }
+  return (
+    <>
+      <defs>
+        <marker id="arrow-react" markerWidth="6" markerHeight="5" refX="6" refY="2.5" orient="auto">
+          <polygon points="0 0, 6 2.5, 0 5" fill="#0891b2" />
+        </marker>
+      </defs>
+      {arrows}
+    </>
+  );
+}
+
+// ─── SVG: Per-floor wind arrows ───────────────────────────────────────────────
+function WindFloorArrows({ actors, state, ramp }: {
+  actors: LoadActorState[]; state: TowerState; ramp: number;
+}) {
   const windActors = actors.filter(a => a.active && a.magnitude > 0 &&
     (a.kind === 'wind-left' || a.kind === 'wind-right' || a.kind === 'wolf'));
   if (windActors.length === 0) return null;
@@ -127,24 +302,20 @@ function WindFloorArrows({
   const sup = new Set(state.supports.map(s => s.nodeId));
 
   windActors.forEach(actor => {
-    const loadsForActor = computeActorLoads(state, { ...actor, magnitude: actor.magnitude * ramp });
-    loadsForActor.forEach(lv => {
+    const loads = computeActorLoads(state, { ...actor, magnitude: actor.magnitude * ramp });
+    loads.forEach(lv => {
       const node = state.nodes.find(n => n.id === lv.nodeId);
       if (!node || sup.has(node.id) || Math.abs(lv.fx) < 1) return;
-      const svgPos = modelToSVG(node.pos);
+      const p = modelToSVG(node.pos);
       const isRight = lv.fx > 0;
-      const arrowLen = Math.min(35, Math.abs(lv.fx) / 200);
-      const x1 = isRight ? svgPos.x - arrowLen : svgPos.x + arrowLen;
+      const len = Math.min(35, Math.abs(lv.fx) / 200);
+      const x1 = isRight ? p.x - len : p.x + len;
       arrows.push(
         <g key={`wind-${actor.kind}-${lv.nodeId}`}>
-          <line
-            x1={x1} y1={svgPos.y}
-            x2={svgPos.x} y2={svgPos.y}
+          <line x1={x1} y1={p.y} x2={p.x} y2={p.y}
             stroke={actor.kind === 'wolf' ? '#9333ea' : '#2563eb'}
-            strokeWidth={2} strokeLinecap="round"
-            markerEnd="url(#arrow-wind)"
-          />
-          <text x={isRight ? x1 - 4 : x1 + 4} y={svgPos.y - 5}
+            strokeWidth={2} strokeLinecap="round" markerEnd="url(#arrow-wind)" />
+          <text x={isRight ? x1 - 4 : x1 + 4} y={p.y - 5}
             fontSize="8" fill="#1d4ed8" textAnchor={isRight ? 'end' : 'start'}>
             {(Math.abs(lv.fx) / 1000).toFixed(1)}kN
           </text>
@@ -165,153 +336,126 @@ function WindFloorArrows({
   );
 }
 
-// ─── Stacking banana bundles ───────────────────────────────────────────────────
-function BananaStack({
-  actor, state, ramp,
-}: { actor: LoadActorState; state: TowerState; ramp: number }) {
+// ─── SVG: Banana stack ────────────────────────────────────────────────────────
+function BananaStack({ actor, state, ramp }: {
+  actor: LoadActorState; state: TowerState; ramp: number;
+}) {
   if (!actor.active || actor.magnitude <= 0) return null;
   const targetY = actor.params?.floor !== undefined && actor.params.floor >= 0
     ? actor.params.floor : null;
   const sup = new Set(state.supports.map(s => s.nodeId));
-  const freeNodes = state.nodes.filter(n => !sup.has(n.id));
-  if (freeNodes.length === 0) return null;
+  const free = state.nodes.filter(n => !sup.has(n.id));
+  if (free.length === 0) return null;
 
-  let floorNodes = targetY !== null
-    ? freeNodes.filter(n => Math.abs(n.pos.y - targetY) < 0.6)
-    : (() => {
-        const maxY = Math.max(...freeNodes.map(n => n.pos.y));
-        return freeNodes.filter(n => Math.abs(n.pos.y - maxY) < 0.01);
-      })();
-  if (floorNodes.length === 0) floorNodes = freeNodes;
+  const floorNodes = targetY !== null
+    ? (free.filter(n => Math.abs(n.pos.y - targetY) < 0.6).length > 0
+        ? free.filter(n => Math.abs(n.pos.y - targetY) < 0.6) : free)
+    : (() => { const mx = Math.max(...free.map(n => n.pos.y)); return free.filter(n => Math.abs(n.pos.y - mx) < 0.01); })();
 
-  const centerNode = floorNodes.reduce((a, b) => {
-    const da = Math.abs(a.pos.x); const db = Math.abs(b.pos.x);
-    return da < db ? a : b;
-  });
-  const svgPos = modelToSVG(centerNode.pos);
-  const visibleCount = Math.ceil(actor.magnitude * ramp);
-  const totalWeight = (actor.magnitude * 1.5 * ramp).toFixed(1);
-
+  const center = floorNodes.reduce((a, b) => Math.abs(a.pos.x) <= Math.abs(b.pos.x) ? a : b);
+  const p = modelToSVG(center.pos);
+  const visible = Math.ceil(actor.magnitude * ramp);
   return (
     <g>
-      {Array.from({ length: Math.min(visibleCount, 12) }).map((_, i) => (
-        <text key={i} x={svgPos.x + (i % 4) * 14 - 21} y={svgPos.y - 16 - Math.floor(i / 4) * 14}
+      {Array.from({ length: Math.min(visible, 12) }).map((_, i) => (
+        <text key={i} x={p.x + (i % 4) * 14 - 21} y={p.y - 16 - Math.floor(i / 4) * 14}
           fontSize="12" textAnchor="middle">🍌</text>
       ))}
       {ramp > 0.05 && (
-        <text x={svgPos.x} y={svgPos.y - 16 - Math.ceil(actor.magnitude / 4) * 14 - 6}
+        <text x={p.x} y={p.y - 16 - Math.ceil(actor.magnitude / 4) * 14 - 6}
           fontSize="10" textAnchor="middle" fill="#78350f" fontWeight="bold">
-          ×{Math.round(actor.magnitude)} ({totalWeight} kN)
+          x{Math.round(actor.magnitude)} ({(actor.magnitude * 1.5 * ramp).toFixed(1)} kN)
         </text>
       )}
     </g>
   );
 }
 
-// ─── Elephant entry animation ──────────────────────────────────────────────────
-function ElephantEntry({
-  actor, state, ramp,
-}: { actor: LoadActorState; state: TowerState; ramp: number }) {
+// ─── SVG: Elephant entry ──────────────────────────────────────────────────────
+function ElephantEntry({ actor, state, ramp }: {
+  actor: LoadActorState; state: TowerState; ramp: number;
+}) {
   if (!actor.active || actor.magnitude <= 0) return null;
   const targetY = actor.params?.floor !== undefined && actor.params.floor >= 0
     ? actor.params.floor : null;
   const sup = new Set(state.supports.map(s => s.nodeId));
-  const freeNodes = state.nodes.filter(n => !sup.has(n.id));
-  if (freeNodes.length === 0) return null;
+  const free = state.nodes.filter(n => !sup.has(n.id));
+  if (free.length === 0) return null;
 
-  let floorNodes = targetY !== null
-    ? freeNodes.filter(n => Math.abs(n.pos.y - targetY) < 0.6)
-    : (() => {
-        const maxY = Math.max(...freeNodes.map(n => n.pos.y));
-        return freeNodes.filter(n => Math.abs(n.pos.y - maxY) < 0.01);
-      })();
-  if (floorNodes.length === 0) floorNodes = freeNodes;
+  const floorNodes = targetY !== null
+    ? (free.filter(n => Math.abs(n.pos.y - targetY) < 0.6).length > 0
+        ? free.filter(n => Math.abs(n.pos.y - targetY) < 0.6) : free)
+    : (() => { const mx = Math.max(...free.map(n => n.pos.y)); return free.filter(n => Math.abs(n.pos.y - mx) < 0.01); })();
 
-  const centerSVG = modelToSVG(floorNodes.reduce((a, b) => {
-    const da = Math.abs(a.pos.x); const db = Math.abs(b.pos.x); return da < db ? a : b;
-  }).pos);
+  const center = modelToSVG(floorNodes.reduce((a, b) => Math.abs(a.pos.x) <= Math.abs(b.pos.x) ? a : b).pos);
   const count = Math.round(actor.magnitude);
-  const visibleCount = Math.ceil(count * ramp);
-  const massPreset = actor.params?.massPreset ?? 1;
-  const presetWeights = [25, 50, 100];
-  const weightKN = presetWeights[Math.max(0, Math.min(2, Math.round(massPreset)))];
-
+  const visible = Math.ceil(count * ramp);
+  const preset = actor.params?.massPreset ?? 1;
+  const wKN = [25, 50, 100][Math.max(0, Math.min(2, Math.round(preset)))];
   return (
     <g>
-      {Array.from({ length: visibleCount }).map((_, i) => (
-        <text key={i} x={centerSVG.x + (i - (visibleCount - 1) / 2) * 22} y={centerSVG.y - 14}
+      {Array.from({ length: visible }).map((_, i) => (
+        <text key={i} x={center.x + (i - (visible - 1) / 2) * 22} y={center.y - 14}
           fontSize="18" textAnchor="middle">🐘</text>
       ))}
-      {visibleCount > 0 && (
-        <text x={centerSVG.x} y={centerSVG.y - 35}
+      {visible > 0 && (
+        <text x={center.x} y={center.y - 35}
           fontSize="10" textAnchor="middle" fill="#1e3a5f" fontWeight="bold">
-          {visibleCount}×{weightKN}kN = {(visibleCount * weightKN).toFixed(0)}kN
+          {visible}x{wKN}kN = {(visible * wKN).toFixed(0)}kN
         </text>
       )}
     </g>
   );
 }
 
-// ─── Lightning bolt ────────────────────────────────────────────────────────────
-function LightningBolt({
-  actor, state, ramp, simTime,
-}: { actor: LoadActorState; state: TowerState; ramp: number; simTime: number }) {
+// ─── SVG: Lightning bolt ──────────────────────────────────────────────────────
+function LightningBolt({ actor, state, ramp, simTime }: {
+  actor: LoadActorState; state: TowerState; ramp: number; simTime: number;
+}) {
   if (!actor.active || ramp < 0.1) return null;
-  const activeMembers = state.members.filter(m => m.active && !m.isGhost);
+  const active = state.members.filter(m => m.active && !m.isGhost);
   const idx = Math.floor(actor.params?.targetMemberIndex ?? 0);
-  const target = activeMembers[Math.max(0, Math.min(idx, activeMembers.length - 1))];
+  const target = active[Math.max(0, Math.min(idx, active.length - 1))];
   if (!target) return null;
   const nA = state.nodes.find(n => n.id === target.nodeAId);
   const nB = state.nodes.find(n => n.id === target.nodeBId);
   if (!nA || !nB) return null;
-  const svgA = modelToSVG(nA.pos);
-  const svgB = modelToSVG(nB.pos);
-  const mx = (svgA.x + svgB.x) / 2;
-  const my = (svgA.y + svgB.y) / 2;
+  const sA = modelToSVG(nA.pos), sB = modelToSVG(nB.pos);
+  const mx = (sA.x + sB.x) / 2, my = (sA.y + sB.y) / 2;
   const blink = (Math.floor(simTime * 3) % 2 === 0);
-  const damagePercent = Math.round((actor.params?.damageFraction ?? 0.5) * 100);
-
+  const dmg = Math.round((actor.params?.damageFraction ?? 0.5) * 100);
   return (
     <g opacity={blink ? 1 : 0.4}>
-      {/* Storm cloud */}
       <ellipse cx={mx} cy={30} rx={30} ry={16} fill="#4b5563" opacity={0.9} />
       <ellipse cx={mx - 18} cy={36} rx={18} ry={12} fill="#374151" />
       <ellipse cx={mx + 18} cy={36} rx={18} ry={12} fill="#374151" />
-      {/* Bolt path */}
-      <polyline
-        points={`${mx},46 ${mx - 8},${my - 20} ${mx + 6},${my - 20} ${mx},${my}`}
-        stroke="#fef08a" strokeWidth={blink ? 3 : 1.5} fill="none" strokeLinejoin="round"
-      />
-      {/* Glow on struck member */}
-      <line x1={svgA.x} y1={svgA.y} x2={svgB.x} y2={svgB.y}
+      <polyline points={`${mx},46 ${mx - 8},${my - 20} ${mx + 6},${my - 20} ${mx},${my}`}
+        stroke="#fef08a" strokeWidth={blink ? 3 : 1.5} fill="none" strokeLinejoin="round" />
+      <line x1={sA.x} y1={sA.y} x2={sB.x} y2={sB.y}
         stroke="#fef08a" strokeWidth={blink ? 6 : 2} opacity={0.7} strokeLinecap="round" />
-      {/* Damage label */}
-      <rect x={mx - 42} y={my + 8} width={84} height={16} rx={4}
-        fill="#7f1d1d" opacity={0.85} />
+      <rect x={mx - 44} y={my + 8} width={88} height={16} rx={4} fill="#7f1d1d" opacity={0.85} />
       <text x={mx} y={my + 18} fontSize="9" textAnchor="middle" fill="#fca5a5" fontWeight="bold">
-        ⚠ -{damagePercent}% strength (educational)
+        -{dmg}% strength (educational model)
       </text>
     </g>
   );
 }
 
-// ─── Earthquake shake transform ────────────────────────────────────────────────
-function EarthquakeShake({
-  actor, simTime, children,
-}: { actor: LoadActorState | undefined; simTime: number; children: ReactNode }) {
+// ─── SVG: Earthquake shake ────────────────────────────────────────────────────
+function EarthquakeShake({ actor, simTime, children }: {
+  actor: LoadActorState | undefined; simTime: number; children: ReactNode;
+}) {
   if (!actor?.active) return <>{children}</>;
   const amp = Math.min(6, (actor.magnitude - 4) * 1.5);
   const shakeX = Math.sin(simTime * 10) * amp;
   const shakeY = Math.cos(simTime * 7) * amp * 0.4;
-  return (
-    <g transform={`translate(${shakeX},${shakeY})`}>{children}</g>
-  );
+  return <g transform={`translate(${shakeX},${shakeY})`}>{children}</g>;
 }
 
-// ─── Wolf cheeks animation ─────────────────────────────────────────────────────
-function WolfSprite({
-  actor, simTime, ramp,
-}: { actor: LoadActorState; simTime: number; ramp: number }) {
+// ─── SVG: Wolf sprite ─────────────────────────────────────────────────────────
+function WolfSprite({ actor, simTime, ramp }: {
+  actor: LoadActorState; simTime: number; ramp: number;
+}) {
   if (!actor.active) return null;
   const phase = actorPhase(ramp, ramp > 0);
   const isRight = (actor.params?.direction ?? 1) > 0;
@@ -321,7 +465,6 @@ function WolfSprite({
   const y = GROUND_SVG_Y - 30;
   const isGusting = (actor.params?.gusting ?? 0) > 0;
   const gustAlpha = isGusting ? (0.5 + 0.5 * Math.abs(Math.sin(simTime * 4))) : 1;
-
   return (
     <g opacity={gustAlpha}>
       <text x={x} y={y} fontSize="28" textAnchor="middle" dominantBaseline="middle"
@@ -341,47 +484,42 @@ function WolfSprite({
   );
 }
 
-// ─── Monkey sprite ─────────────────────────────────────────────────────────────
-function MonkeySprite({
-  actor, state, simTime, ramp,
-}: { actor: LoadActorState; state: TowerState; simTime: number; ramp: number }) {
+// ─── SVG: Monkey sprite ───────────────────────────────────────────────────────
+function MonkeySprite({ actor, state, simTime, ramp }: {
+  actor: LoadActorState; state: TowerState; simTime: number; ramp: number;
+}) {
   if (!actor.active) return null;
   const sup = new Set(state.supports.map(s => s.nodeId));
-  const freeNodes = state.nodes.filter(n => !sup.has(n.id));
-  const storyNodes = freeNodes.filter(n => Math.abs(n.pos.y - actor.targetStory) < 0.8);
-  const targetNodes = storyNodes.length > 0 ? storyNodes : freeNodes;
-  if (targetNodes.length === 0) return null;
-
-  const isRight = (actor.params?.direction ?? 1) < 0;  // negative direction means push from right
+  const free = state.nodes.filter(n => !sup.has(n.id));
+  const atStory = free.filter(n => Math.abs(n.pos.y - actor.targetStory) < 0.8);
+  const targets = atStory.length > 0 ? atStory : free;
+  if (targets.length === 0) return null;
+  const isRight = (actor.params?.direction ?? 1) < 0;
   const edge = isRight
-    ? targetNodes.reduce((a, b) => a.pos.x >= b.pos.x ? a : b)
-    : targetNodes.reduce((a, b) => a.pos.x <= b.pos.x ? a : b);
-  const edgeSVG = modelToSVG(edge.pos);
-
+    ? targets.reduce((a, b) => a.pos.x >= b.pos.x ? a : b)
+    : targets.reduce((a, b) => a.pos.x <= b.pos.x ? a : b);
+  const ePos = modelToSVG(edge.pos);
   const phase = actorPhase(ramp, ramp > 0);
   const walkOffset = phase === 'approaching'
     ? (isRight ? 80 : -80) * (1 - ramp / 0.15)
-    : phase === 'preparing' ? (isRight ? 36 : -36)
-    : (isRight ? 30 : -30);
+    : phase === 'preparing' ? (isRight ? 36 : -36) : (isRight ? 30 : -30);
   const walkX = Math.sin(simTime * 5) * (phase === 'approaching' ? 5 : 0);
-  const x = edgeSVG.x + walkOffset + walkX;
-  const y = edgeSVG.y;
-
+  const x = ePos.x + walkOffset + walkX;
   return (
     <g>
-      <text x={x} y={y} fontSize="22" textAnchor="middle" dominantBaseline="middle">🐒</text>
+      <text x={x} y={ePos.y} fontSize="22" textAnchor="middle" dominantBaseline="middle">🐒</text>
       {phase === 'acting' && (
         <>
-          <line x1={x} y1={y} x2={edgeSVG.x} y2={edgeSVG.y}
+          <line x1={x} y1={ePos.y} x2={ePos.x} y2={ePos.y}
             stroke="#f97316" strokeWidth={2} strokeDasharray="3,2" />
-          <text x={(x + edgeSVG.x) / 2} y={y - 12}
+          <text x={(x + ePos.x) / 2} y={ePos.y - 12}
             fontSize="9" textAnchor="middle" fill="#c2410c" fontWeight="bold">
             {(actor.magnitude * ramp / 1000).toFixed(1)} kN
           </text>
         </>
       )}
       {phase === 'reacting' && (
-        <text x={x} y={y - 24} fontSize="11" textAnchor="middle">
+        <text x={x} y={ePos.y - 24} fontSize="11" textAnchor="middle">
           {ramp >= 1 ? '😮' : '💪'}
         </text>
       )}
@@ -389,48 +527,42 @@ function MonkeySprite({
   );
 }
 
-// ─── Actor control panel ───────────────────────────────────────────────────────
+// ─── Actor control panel ──────────────────────────────────────────────────────
 function ActorControlPanel({
   actor, storyLevels, memberCount, onUpdate,
 }: {
-  actor: LoadActorState;
-  storyLevels: number[];
-  memberCount: number;
+  actor: LoadActorState; storyLevels: number[]; memberCount: number;
   onUpdate: (kind: string, patch: Partial<LoadActorState>) => void;
 }) {
   const meta = ACTOR_META[actor.kind];
   if (!meta) return null;
-
   const setParam = (key: string, value: number) =>
     onUpdate(actor.kind, { params: { ...actor.params, [key]: value } });
-
-  const floorOptions = [
+  const floorOpts = [
     { label: 'Roof', value: -1 },
     ...storyLevels.map(y => ({ label: `Floor y=${y.toFixed(1)}m`, value: y })),
   ];
 
   return (
     <div className="ml-7 mt-0.5 flex flex-col gap-1 text-xs">
-      {/* Magnitude / main value */}
+      {/* Magnitude */}
       <div className="flex items-center gap-1">
         <span className="text-gray-400 w-14 shrink-0">
-          {actor.kind === 'elephant' ? 'Count' :
-           actor.kind === 'banana' ? 'Bundles' :
-           actor.kind === 'wolf' ? 'Wind speed' :
-           actor.kind === 'lightning' ? 'Damage' :
+          {actor.kind === 'elephant' ? 'Count' : actor.kind === 'banana' ? 'Bundles' :
+           actor.kind === 'wolf' ? 'Wind' : actor.kind === 'lightning' ? 'Damage' :
            actor.kind === 'earthquake' ? 'Magnitude' : 'Force'}
         </span>
         {(actor.kind === 'elephant' || actor.kind === 'banana') ? (
           <div className="flex items-center gap-1">
-            <button
-              className="w-5 h-5 rounded bg-gray-200 text-gray-700 font-bold leading-none flex items-center justify-center hover:bg-gray-300"
-              onClick={() => onUpdate(actor.kind, { magnitude: Math.max(meta.min, actor.magnitude - meta.step) })}
-            >−</button>
+            <button className="w-5 h-5 rounded bg-gray-200 text-gray-700 font-bold leading-none flex items-center justify-center hover:bg-gray-300"
+              onClick={() => onUpdate(actor.kind, { magnitude: Math.max(meta.min, actor.magnitude - meta.step) })}>
+              -
+            </button>
             <span className="w-6 text-center font-bold">{Math.round(actor.magnitude)}</span>
-            <button
-              className="w-5 h-5 rounded bg-gray-200 text-gray-700 font-bold leading-none flex items-center justify-center hover:bg-gray-300"
-              onClick={() => onUpdate(actor.kind, { magnitude: Math.min(meta.max, actor.magnitude + meta.step) })}
-            >+</button>
+            <button className="w-5 h-5 rounded bg-gray-200 text-gray-700 font-bold leading-none flex items-center justify-center hover:bg-gray-300"
+              onClick={() => onUpdate(actor.kind, { magnitude: Math.min(meta.max, actor.magnitude + meta.step) })}>
+              +
+            </button>
           </div>
         ) : (
           <div className="flex items-center gap-1 flex-1">
@@ -447,33 +579,25 @@ function ActorControlPanel({
         )}
       </div>
 
-      {/* Monkey-specific: story + direction */}
+      {/* Monkey controls */}
       {actor.kind === 'monkey' && (
         <>
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Story</span>
-            <select
-              value={actor.targetStory}
+            <select value={actor.targetStory}
               onChange={e => onUpdate(actor.kind, { targetStory: Number(e.target.value) })}
-              className="text-xs border rounded px-1 py-0.5 flex-1"
-            >
-              {storyLevels.map(y => (
-                <option key={y} value={y}>y = {y.toFixed(1)} m</option>
-              ))}
+              className="text-xs border rounded px-1 py-0.5 flex-1">
+              {storyLevels.map(y => <option key={y} value={y}>y={y.toFixed(1)}m</option>)}
             </select>
           </div>
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Direction</span>
             <div className="flex gap-1">
               {([1, -1] as const).map(d => (
-                <button key={d}
-                  onClick={() => setParam('direction', d)}
+                <button key={d} onClick={() => setParam('direction', d)}
                   className={`px-2 py-0.5 rounded text-xs font-semibold transition ${
-                    (actor.params?.direction ?? 1) === d
-                      ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
-                >
-                  {d === 1 ? '→ Push right' : '← Push left'}
+                    (actor.params?.direction ?? 1) === d ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                  {d === 1 ? '→ Right' : '← Left'}
                 </button>
               ))}
             </div>
@@ -481,21 +605,17 @@ function ActorControlPanel({
         </>
       )}
 
-      {/* Wolf-specific: direction + gusting */}
+      {/* Wolf controls */}
       {actor.kind === 'wolf' && (
         <>
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Direction</span>
             <div className="flex gap-1">
               {([1, -1] as const).map(d => (
-                <button key={d}
-                  onClick={() => setParam('direction', d)}
+                <button key={d} onClick={() => setParam('direction', d)}
                   className={`px-2 py-0.5 rounded text-xs font-semibold transition ${
-                    (actor.params?.direction ?? 1) === d
-                      ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
-                >
-                  {d === 1 ? '→ L-to-R' : '← R-to-L'}
+                    (actor.params?.direction ?? 1) === d ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                  {d === 1 ? '→ L-R' : '← R-L'}
                 </button>
               ))}
             </div>
@@ -504,14 +624,10 @@ function ActorControlPanel({
             <span className="text-gray-400 w-14 shrink-0">Pattern</span>
             <div className="flex gap-1">
               {[0, 1].map(g => (
-                <button key={g}
-                  onClick={() => setParam('gusting', g)}
+                <button key={g} onClick={() => setParam('gusting', g)}
                   className={`px-2 py-0.5 rounded text-xs font-semibold transition ${
-                    (actor.params?.gusting ?? 0) === g
-                      ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
-                >
-                  {g === 0 ? '〰 Steady' : '💨 Gusting'}
+                    (actor.params?.gusting ?? 0) === g ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                  {g === 0 ? 'Steady' : 'Gusting'}
                 </button>
               ))}
             </div>
@@ -519,20 +635,16 @@ function ActorControlPanel({
         </>
       )}
 
-      {/* Elephant-specific: mass preset + floor */}
+      {/* Elephant controls */}
       {actor.kind === 'elephant' && (
         <>
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Mass</span>
             <div className="flex flex-col gap-0.5 flex-1">
               {MASS_LABELS.map((label, i) => (
-                <button key={i}
-                  onClick={() => setParam('massPreset', i)}
+                <button key={i} onClick={() => setParam('massPreset', i)}
                   className={`px-2 py-0.5 rounded text-xs font-semibold transition text-left ${
-                    Math.round(actor.params?.massPreset ?? 1) === i
-                      ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
-                >
+                    Math.round(actor.params?.massPreset ?? 1) === i ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
                   {label}
                 </button>
               ))}
@@ -540,36 +652,28 @@ function ActorControlPanel({
           </div>
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Floor</span>
-            <select
-              value={actor.params?.floor ?? -1}
+            <select value={actor.params?.floor ?? -1}
               onChange={e => setParam('floor', Number(e.target.value))}
-              className="text-xs border rounded px-1 py-0.5 flex-1"
-            >
-              {floorOptions.map(o => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
+              className="text-xs border rounded px-1 py-0.5 flex-1">
+              {floorOpts.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           </div>
         </>
       )}
 
-      {/* Banana-specific: floor */}
+      {/* Banana controls */}
       {actor.kind === 'banana' && (
         <div className="flex items-center gap-1">
           <span className="text-gray-400 w-14 shrink-0">Floor</span>
-          <select
-            value={actor.params?.floor ?? -1}
+          <select value={actor.params?.floor ?? -1}
             onChange={e => setParam('floor', Number(e.target.value))}
-            className="text-xs border rounded px-1 py-0.5 flex-1"
-          >
-            {floorOptions.map(o => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
+            className="text-xs border rounded px-1 py-0.5 flex-1">
+            {floorOpts.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </div>
       )}
 
-      {/* Earthquake-specific: distance + soil + direction */}
+      {/* Earthquake controls */}
       {actor.kind === 'earthquake' && (
         <>
           <div className="flex items-center gap-1">
@@ -578,19 +682,15 @@ function ActorControlPanel({
               value={actor.params?.distanceKm ?? 20}
               onChange={e => setParam('distanceKm', Number(e.target.value))}
               className="flex-1 accent-primary h-1.5" />
-            <span className="text-gray-500 w-12 text-right">{actor.params?.distanceKm ?? 20} km</span>
+            <span className="text-gray-500 w-12 text-right">{actor.params?.distanceKm ?? 20}km</span>
           </div>
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Ground</span>
             <div className="flex flex-col gap-0.5 flex-1">
               {SOIL_LABELS.map((label, i) => (
-                <button key={i}
-                  onClick={() => setParam('soilType', i)}
+                <button key={i} onClick={() => setParam('soilType', i)}
                   className={`px-2 py-0.5 rounded text-xs font-semibold transition text-left ${
-                    Math.round(actor.params?.soilType ?? 1) === i
-                      ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
-                >
+                    Math.round(actor.params?.soilType ?? 1) === i ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
                   {label}
                 </button>
               ))}
@@ -600,13 +700,9 @@ function ActorControlPanel({
             <span className="text-gray-400 w-14 shrink-0">Shaking</span>
             <div className="flex gap-1">
               {([1, -1] as const).map(d => (
-                <button key={d}
-                  onClick={() => setParam('direction', d)}
+                <button key={d} onClick={() => setParam('direction', d)}
                   className={`px-2 py-0.5 rounded text-xs font-semibold transition ${
-                    (actor.params?.direction ?? 1) === d
-                      ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
-                >
+                    (actor.params?.direction ?? 1) === d ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
                   {d === 1 ? '→ Right' : '← Left'}
                 </button>
               ))}
@@ -615,7 +711,7 @@ function ActorControlPanel({
         </>
       )}
 
-      {/* Lightning-specific: target member + damage fraction */}
+      {/* Lightning controls */}
       {actor.kind === 'lightning' && (
         <>
           <div className="flex items-center gap-1">
@@ -624,7 +720,9 @@ function ActorControlPanel({
               value={actor.params?.targetMemberIndex ?? 0}
               onChange={e => setParam('targetMemberIndex', Number(e.target.value))}
               className="flex-1 accent-primary h-1.5" />
-            <span className="text-gray-500 w-10 text-right">#{Math.round(actor.params?.targetMemberIndex ?? 0) + 1}</span>
+            <span className="text-gray-500 w-10 text-right">
+              #{Math.round(actor.params?.targetMemberIndex ?? 0) + 1}
+            </span>
           </div>
           <div className="flex items-center gap-1">
             <span className="text-gray-400 w-14 shrink-0">Damage</span>
@@ -643,36 +741,183 @@ function ActorControlPanel({
   );
 }
 
-// ─── Main component ────────────────────────────────────────────────────────────
-interface TestTabProps {
-  towerState: TowerState;
+// ─── Member detail panel ──────────────────────────────────────────────────────
+function MemberDetailPanel({ memberId, state, result, onClose }: {
+  memberId: string; state: TowerState; result: SolverResult | null; onClose: () => void;
+}) {
+  const member = state.members.find(m => m.id === memberId);
+  const mr = result?.members[memberId];
+  const material = state.materials.find(m => m.id === member?.materialId);
+
+  if (!member || !mr) return (
+    <div className="text-xs text-gray-400 italic">Select a member to inspect it.</div>
+  );
+
+  const forceKN  = (mr.axialForce / 1000).toFixed(2);
+  const stressMPa = (Math.abs(mr.stress) / 1e6).toFixed(2);
+  const capKN    = (mr.isTension ? member.tensileCapacity : Math.min(member.compressiveCapacity, mr.bucklingCapacity)) / 1000;
+  const buckleKN = (mr.bucklingCapacity / 1000).toFixed(1);
+  const utilPct  = (mr.utilization * 100).toFixed(0);
+
+  return (
+    <div className="bg-white rounded-lg border border-gray-200 shadow-sm p-2 text-xs space-y-1">
+      <div className="flex justify-between items-center">
+        <span className="font-bold text-gray-700">
+          {material?.name ?? 'Member'} #{state.members.indexOf(member) + 1}
+        </span>
+        <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-base leading-none">x</button>
+      </div>
+      <div className="flex gap-2 flex-wrap">
+        <div className="flex flex-col items-center bg-gray-50 rounded px-2 py-1">
+          <span className="text-[9px] text-gray-400 uppercase">Axial</span>
+          <span className="font-mono font-bold" style={{ color: mr.isTension ? '#2563eb' : '#ea580c' }}>
+            {forceKN} kN
+          </span>
+          <span className="text-[9px]" style={{ color: mr.isTension ? '#2563eb' : '#ea580c' }}>
+            {mr.isTension ? 'Tension' : 'Compression'}
+          </span>
+        </div>
+        <div className="flex flex-col items-center bg-gray-50 rounded px-2 py-1">
+          <span className="text-[9px] text-gray-400 uppercase">Stress</span>
+          <span className="font-mono font-bold text-gray-700">{stressMPa} MPa</span>
+        </div>
+        <div className="flex flex-col items-center bg-gray-50 rounded px-2 py-1">
+          <span className="text-[9px] text-gray-400 uppercase">Capacity</span>
+          <span className="font-mono font-bold text-gray-700">{capKN.toFixed(1)} kN</span>
+        </div>
+        <div className="flex flex-col items-center bg-gray-50 rounded px-2 py-1">
+          <span className="text-[9px] text-gray-400 uppercase">Pcr (buckle)</span>
+          <span className="font-mono font-bold text-gray-700">{buckleKN} kN</span>
+        </div>
+        <div className="flex flex-col items-center bg-gray-50 rounded px-2 py-1">
+          <span className="text-[9px] text-gray-400 uppercase">Util</span>
+          <span className="font-mono font-bold" style={{ color: utilColor(mr.utilization) }}>
+            {utilPct}%
+          </span>
+        </div>
+        <div className="flex flex-col items-center bg-gray-50 rounded px-2 py-1">
+          <span className="text-[9px] text-gray-400 uppercase">SF</span>
+          <span className="font-mono font-bold" style={{ color: mr.safetyFactor >= 1.5 ? '#16a34a' : mr.safetyFactor >= 1 ? '#d97706' : '#dc2626' }}>
+            {mr.safetyFactor >= 999 ? '--' : mr.safetyFactor.toFixed(2)}
+          </span>
+        </div>
+      </div>
+      {mr.hasBuckled && (
+        <div className="text-[9px] text-red-600 font-bold">Euler buckling detected!</div>
+      )}
+    </div>
+  );
 }
 
-type SimPhase = 'idle' | 'playing' | 'warning' | 'failed' | 'safe';
+// ─── Stress Vision legend ─────────────────────────────────────────────────────
+function StressVisionLegend() {
+  const bands = [
+    { color: '#22c55e', label: 'Safe < 50%' },
+    { color: '#eab308', label: '50–80%' },
+    { color: '#f97316', label: '80–95%' },
+    { color: '#dc2626', label: '95–100%' },
+    { color: '#7f1d1d', label: 'FAILED' },
+  ];
+  return (
+    <div className="flex gap-2 text-[10px] flex-wrap mt-1">
+      {bands.map(b => (
+        <div key={b.label} className="flex items-center gap-1">
+          <div className="w-3 h-3 rounded-sm flex-shrink-0" style={{ background: b.color }} />
+          <span className="text-gray-500">{b.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ─── Failure report card ──────────────────────────────────────────────────────
+function FailureReportCard({ result, state, failureResult }: {
+  result: SolverResult | null; state: TowerState; failureResult: FailureResult | null;
+}) {
+  if (!result && !failureResult) return null;
+
+  const failedMember = failureResult?.memberId
+    ? state.members.find(m => m.id === failureResult.memberId) : null;
+  const material = failedMember
+    ? state.materials.find(mat => mat.id === failedMember.materialId) : null;
+
+  return (
+    <div className="bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-sm space-y-1">
+      <div className="font-bold text-red-800 flex items-center gap-2">
+        <span>💥</span>
+        {failureResult?.mode === 'mechanism' ? 'Structure is a mechanism' : 'Failure analysis complete'}
+      </div>
+      {failedMember && (
+        <div className="text-xs text-red-700">
+          <span className="font-semibold">First failure:</span> {material?.name ?? ''} member
+          {' '}(#{state.members.indexOf(failedMember) + 1})
+        </div>
+      )}
+      {failureResult && failureResult.mode !== 'mechanism' && (
+        <div className="text-xs text-red-700">
+          <span className="font-semibold">Load at failure:</span>{' '}
+          {(failureResult.failureLoad / 1000).toFixed(2)} kN
+          {' '}&mdash; <span className="font-semibold">Mode:</span> {failureResult.mode}
+        </div>
+      )}
+      {result && !result.isMechanism && (
+        <div className="text-xs text-red-700">
+          <span className="font-semibold">SF at current load:</span>{' '}
+          <span style={{ color: utilColor(result.safetyFactor < 1 ? 1.1 : 0) }}>
+            {result.safetyFactor.toFixed(2)}
+          </span>
+        </div>
+      )}
+      <div className="text-xs text-gray-500 italic mt-1">
+        {failureResult?.suggestion ?? result?.repairSuggestion ?? ''}
+      </div>
+    </div>
+  );
+}
+
+// ─── Main component ───────────────────────────────────────────────────────────
+interface TestTabProps { towerState: TowerState; }
 
 export default function TestTab({ towerState }: TestTabProps) {
-  const [actors, setActors] = useState<LoadActorState[]>(defaultActors);
-  const [ramp, setRamp] = useState(0);
-  const [simTime, setSimTime] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [isSlowMo, setIsSlowMo] = useState(false);
-  const [phase, setPhase] = useState<SimPhase>('idle');
-  const [liveResult, setLiveResult] = useState<SolverResult | null>(null);
-  const [failureResult, setFailureResult] = useState<FailureResult | null>(null);
-  const [failureSearching, setFailureSearching] = useState(false);
-  const intervalRef = useRef<number | null>(null);
+  // Core animation state
+  const [actors, setActors]           = useState<LoadActorState[]>(defaultActors);
+  const [ramp, setRamp]               = useState(0);
+  const [simTime, setSimTime]         = useState(0);
+  const [isPlaying, setIsPlaying]     = useState(false);
+  const [speed, setSpeed]             = useState<SpeedOpt>(1);
+  const [phase, setPhase]             = useState<SimPhase>('idle');
+  const [liveResult, setLiveResult]   = useState<SolverResult | null>(null);
 
-  // Derived values
+  // View modes
+  const [stressVision, setStressVision]     = useState(false);
+  const [loadPath, setLoadPath]             = useState(false);
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [dispMag, setDispMag]               = useState(DISP_MAG_DEFAULT);
+
+  // Failure analysis
+  const [failureResult, setFailureResult]       = useState<FailureResult | null>(null);
+  const [failureSearching, setFailureSearching] = useState(false);
+  const [failSeq, setFailSeq]                   = useState<FailSeqState | null>(null);
+  const [showFailureCard, setShowFailureCard]   = useState(false);
+
+  const intervalRef  = useRef<number | null>(null);
+  const failTimerRef = useRef<number | null>(null);
+
+  // Derived
   const activeMembers = towerState.members.filter(m => m.active && !m.isGhost);
-  const hasStructure = activeMembers.length >= 2;
-  const storyLevels = useMemo(() => getStoryLevels(towerState), [towerState]);
+  const hasStructure  = activeMembers.length >= 2;
+  const storyLevels   = useMemo(() => getStoryLevels(towerState), [towerState]);
   const earthquakeActor = actors.find(a => a.kind === 'earthquake' && a.active);
 
-  // Solve on ramp/actor change
+  const reducedMotion = getState().preferences.reducedMotion ||
+    (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+  // ── Solve on ramp/actor change ──────────────────────────────────────────────
   useEffect(() => {
     if (!hasStructure) { setLiveResult(null); return; }
     const scaledActors = actors.map(a => ({ ...a, magnitude: a.magnitude * ramp }));
-    const loaded = applyLoadActors(towerState, scaledActors);
+    const baseTower = failSeq ? failSeq.cascadeTower : towerState;
+    const loaded = applyLoadActors(baseTower, scaledActors);
     const result = solve(loaded);
     setLiveResult(result);
 
@@ -684,9 +929,9 @@ export default function TestTab({ towerState }: TestTabProps) {
       const maxUtil = Object.values(result.members).reduce((mx, r) => Math.max(mx, r.utilization), 0);
       setPhase(maxUtil >= 0.8 ? 'warning' : 'playing');
     }
-  }, [ramp, actors, towerState, hasStructure, isPlaying]);
+  }, [ramp, actors, towerState, hasStructure, isPlaying, failSeq]);
 
-  // Animation loop
+  // ── Animation loop ─────────────────────────────────────────────────────────
   useEffect(() => {
     if (!isPlaying) {
       if (intervalRef.current) clearInterval(intervalRef.current);
@@ -695,34 +940,174 @@ export default function TestTab({ towerState }: TestTabProps) {
     }
     if (phase === 'failed') { setIsPlaying(false); return; }
 
-    const reducedMotion = getState().preferences.reducedMotion;
-    const tickRate = (isSlowMo || reducedMotion) ? TICK_MS * 4 : TICK_MS;
+    const effectiveSpeed = reducedMotion ? 0.5 : speed;
+    const tickRate = Math.round(TICK_MS / effectiveSpeed);
     const rampStep = tickRate / (RAMP_DURATION_S * 1000);
 
     intervalRef.current = window.setInterval(() => {
       setSimTime(t => t + tickRate / 1000);
       setRamp(r => {
         const next = Math.min(1, r + rampStep);
-        if (next >= 1) { setIsPlaying(false); setPhase(p => (p === 'failed' ? p : 'safe')); return 1; }
+        if (next >= 1) {
+          setIsPlaying(false);
+          setPhase(p => (p === 'failed' ? p : 'safe'));
+          return 1;
+        }
         return next;
       });
     }, tickRate);
 
     return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
-  }, [isPlaying, isSlowMo, phase]);
+  }, [isPlaying, speed, phase, reducedMotion]);
 
-  useEffect(() => { if (phase === 'failed') setIsPlaying(false); }, [phase]);
+  // ── Progressive failure sequence ────────────────────────────────────────────
+  useEffect(() => {
+    if (phase !== 'failed' || failSeq !== null) return;
+    if (failTimerRef.current) clearTimeout(failTimerRef.current);
 
-  const handlePlay    = useCallback(() => { if (phase !== 'failed' && phase !== 'safe') setIsPlaying(true); }, [phase]);
-  const handlePause   = useCallback(() => setIsPlaying(false), []);
-  const handleStep    = useCallback(() => {
+    // Find the first member that has failed
+    const baseTower = towerState;
+    const scaledActors = actors.map(a => ({ ...a, magnitude: a.magnitude * ramp }));
+    const loaded = applyLoadActors(baseTower, scaledActors);
+    const result = solve(loaded);
+
+    let firstFailId = result.firstFailedMemberId;
+    if (!firstFailId) {
+      // Find highest utilization member
+      const worst = Object.entries(result.members)
+        .filter(([, r]) => r.utilization >= 1.0 || r.hasBuckled)
+        .sort(([, a], [, b]) => b.utilization - a.utilization)[0];
+      firstFailId = worst?.[0] ?? null;
+    }
+    if (!firstFailId) {
+      setShowFailureCard(true);
+      return;
+    }
+
+    // Initialize failure sequence
+    const initSeq: FailSeqState = {
+      stage: 0,
+      activeId: firstFailId,
+      allFailedIds: [firstFailId],
+      cascadeTower: baseTower,
+      cascadeResult: result,
+      outcome: 'in_progress',
+    };
+    setFailSeq(initSeq);
+    setShowFailureCard(false);
+  }, [phase, failSeq, towerState, actors, ramp]);
+
+  // ── Advance failure stages ──────────────────────────────────────────────────
+  useEffect(() => {
+    if (!failSeq || failSeq.outcome !== 'in_progress') return;
+    if (failTimerRef.current) clearTimeout(failTimerRef.current);
+
+    const stageDur = reducedMotion
+      ? (failSeq.stage < 6 ? 0 : FAILURE_STAGE_MS[failSeq.stage])
+      : FAILURE_STAGE_MS[failSeq.stage] ?? 300;
+
+    failTimerRef.current = window.setTimeout(() => {
+      setFailSeq(prev => {
+        if (!prev) return null;
+        const nextStage = prev.stage + 1;
+
+        // Stage 6: detach — mark member inactive in cascade tower
+        if (prev.stage === 6) {
+          const cascade: TowerState = {
+            ...prev.cascadeTower,
+            members: prev.cascadeTower.members.map(m =>
+              m.id === prev.activeId ? { ...m, active: false } : m,
+            ),
+          };
+          const scaledActors = actors.map(a => ({ ...a, magnitude: a.magnitude * ramp }));
+          const loaded = applyLoadActors(cascade, scaledActors);
+          const result = solve(loaded);
+          return { ...prev, stage: nextStage, cascadeTower: cascade, cascadeResult: result };
+        }
+
+        // Stage 8: check cascade
+        if (prev.stage === 8) {
+          const { cascadeTower, cascadeResult, allFailedIds } = prev;
+          if (!cascadeResult) return { ...prev, stage: nextStage, outcome: 'damaged_stable' };
+
+          if (cascadeResult.isMechanism) {
+            return { ...prev, stage: nextStage, outcome: 'collapsed' };
+          }
+          // Find next failure in cascade
+          const nextFail = Object.entries(cascadeResult.members)
+            .filter(([id, r]) => !allFailedIds.includes(id) && (r.utilization >= 1.0 || r.hasBuckled))
+            .sort(([, a], [, b]) => b.utilization - a.utilization)[0];
+
+          if (nextFail) {
+            // Cascade: start a new sequence cycle
+            return {
+              stage: 0, // restart visual stages for next member
+              activeId: nextFail[0],
+              allFailedIds: [...allFailedIds, nextFail[0]],
+              cascadeTower,
+              cascadeResult,
+              outcome: 'in_progress',
+            };
+          }
+          return { ...prev, stage: nextStage, outcome: 'damaged_stable' };
+        }
+
+        // Stage 9: done
+        if (nextStage >= FAILURE_STAGE_MS.length) {
+          return { ...prev, stage: nextStage, outcome: prev.outcome === 'in_progress' ? 'damaged_stable' : prev.outcome };
+        }
+
+        return { ...prev, stage: nextStage };
+      });
+    }, stageDur);
+
+    return () => { if (failTimerRef.current) clearTimeout(failTimerRef.current); };
+  }, [failSeq, actors, ramp, reducedMotion]);
+
+  // Show failure card when sequence finishes
+  useEffect(() => {
+    if (failSeq && failSeq.outcome !== 'in_progress') {
+      setShowFailureCard(true);
+    }
+  }, [failSeq]);
+
+  // ── Handlers ────────────────────────────────────────────────────────────────
+  const handlePlay = useCallback(() => {
+    if (phase !== 'failed' && phase !== 'safe') setIsPlaying(true);
+  }, [phase]);
+
+  const handlePause = useCallback(() => setIsPlaying(false), []);
+
+  const handleStepFwd = useCallback(() => {
     setIsPlaying(false);
     setRamp(r => Math.min(1, r + 0.05));
     setSimTime(t => t + 0.1);
   }, []);
-  const handleReset   = useCallback(() => {
+
+  const handleStepBack = useCallback(() => {
+    setIsPlaying(false);
+    if (phase === 'failed' || phase === 'safe') setPhase('idle');
+    if (failSeq) { setFailSeq(null); setShowFailureCard(false); }
+    setRamp(r => Math.max(0, r - 0.05));
+    setSimTime(t => Math.max(0, t - 0.1));
+  }, [phase, failSeq]);
+
+  const handleScrub = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = Number(e.target.value) / 100;
+    setIsPlaying(false);
+    setRamp(val);
+    if (val < 1) { if (phase === 'safe') setPhase('idle'); }
+    if (val === 0) {
+      setPhase('idle'); setFailSeq(null); setShowFailureCard(false);
+    }
+  }, [phase]);
+
+  const handleReset = useCallback(() => {
+    if (intervalRef.current) clearInterval(intervalRef.current);
+    if (failTimerRef.current) clearTimeout(failTimerRef.current);
     setIsPlaying(false); setRamp(0); setSimTime(0);
     setPhase('idle'); setLiveResult(null); setFailureResult(null);
+    setFailSeq(null); setShowFailureCard(false); setSelectedMemberId(null);
   }, []);
 
   const handleFindFailure = useCallback(() => {
@@ -736,17 +1121,22 @@ export default function TestTab({ towerState }: TestTabProps) {
     }, 0);
   }, [actors, towerState, hasStructure]);
 
-  const updateActor = useCallback((kind: string, patch: Partial<LoadActorState>) => {
+  const updateActor  = useCallback((kind: string, patch: Partial<LoadActorState>) => {
     setActors(prev => prev.map(a => a.kind === kind ? { ...a, ...patch } : a));
   }, []);
-
-  const toggleActor = useCallback((kind: string) => {
+  const toggleActor  = useCallback((kind: string) => {
     setActors(prev => prev.map(a => a.kind === kind ? { ...a, active: !a.active } : a));
   }, []);
 
+  // ── Derived display values ──────────────────────────────────────────────────
+  const displayResult = failSeq?.cascadeResult ?? liveResult;
+  const maxUtil = displayResult && !displayResult.isMechanism
+    ? Object.values(displayResult.members).reduce((mx, r) => Math.max(mx, r.utilization), 0) : 0;
+  const maxAxial = displayResult && !displayResult.isMechanism
+    ? Math.max(...Object.values(displayResult.members).map(r => Math.abs(r.axialForce)), 0.001) : 0.001;
+  const trueMmDisp = (displayResult?.maxDisplacement ?? 0) * 1000;
+
   // Doll pose
-  const maxUtil = liveResult && !liveResult.isMechanism
-    ? Object.values(liveResult.members).reduce((mx, r) => Math.max(mx, r.utilization), 0) : 0;
   let dollPose: 'idle' | 'inspect' | 'wave' | 'celebrate' = 'idle';
   if (phase === 'failed') dollPose = 'wave';
   else if (phase === 'safe' && ramp >= 1) dollPose = 'celebrate';
@@ -756,56 +1146,116 @@ export default function TestTab({ towerState }: TestTabProps) {
   // Phase banner
   const phaseBanner = (() => {
     if (!hasStructure) return null;
-    if (phase === 'failed') return { bg: 'bg-red-100 border-red-300', icon: '💥', text: 'Tower failed! Add more bracing.' };
-    if (phase === 'safe')   return { bg: 'bg-green-100 border-green-300', icon: '🏆', text: `Standing strong! SF = ${liveResult?.safetyFactor.toFixed(2) ?? '—'}` };
-    if (phase === 'warning') return { bg: 'bg-orange-100 border-orange-300', icon: '⚠️', text: 'High stress — close to failure!' };
-    if (phase === 'playing') return { bg: 'bg-blue-50 border-blue-200', icon: '🔬', text: `Loading… ${(ramp * 100).toFixed(0)}%` };
+    if (failSeq?.outcome === 'collapsed')
+      return { bg: 'bg-red-200 border-red-400', icon: '🏚️', text: 'Collapse! All members failed.' };
+    if (failSeq?.outcome === 'damaged_stable')
+      return { bg: 'bg-amber-100 border-amber-300', icon: '🩹', text: 'Damaged but standing — some members failed.' };
+    if (phase === 'failed')
+      return { bg: 'bg-red-100 border-red-300', icon: '💥', text: `Failure! ${displayResult?.failureReason ?? 'Member exceeded capacity.'}` };
+    if (phase === 'safe')
+      return { bg: 'bg-green-100 border-green-300', icon: '🏆', text: `Standing strong! SF = ${displayResult?.safetyFactor.toFixed(2) ?? '--'}` };
+    if (phase === 'warning')
+      return { bg: 'bg-orange-100 border-orange-300', icon: '⚠️', text: 'High stress! Close to failure.' };
+    if (phase === 'playing')
+      return { bg: 'bg-blue-50 border-blue-200', icon: '🔬', text: `Loading... ${(ramp * 100).toFixed(0)}%` };
     return null;
   })();
 
+  // ── No structure placeholder ────────────────────────────────────────────────
   if (!hasStructure) {
     return (
       <div className="flex flex-col items-center justify-center h-full py-16 space-y-3 text-center">
         <div className="text-5xl">🏗️</div>
         <div className="text-lg font-bold text-gray-700">No tower built yet!</div>
         <p className="text-sm text-muted-foreground max-w-xs">
-          Go to the <strong>Build</strong> tab and place some columns, beams, and diagonal braces.
-          Then come back here to test it.
+          Go to the <strong>Build</strong> tab and place columns, beams, and diagonal braces,
+          then come back to test it.
         </p>
       </div>
     );
   }
 
+  // ── Render ──────────────────────────────────────────────────────────────────
   return (
-    <div className="flex flex-col gap-3 p-2">
+    <div className="flex flex-col gap-2 p-2">
 
       {/* ── Toolbar ── */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <button onClick={handlePlay} disabled={isPlaying || phase === 'failed' || phase === 'safe'}
-          className="px-3 py-1.5 rounded-lg bg-green-500 text-white font-bold text-sm disabled:opacity-40 hover:bg-green-600 transition">
-          ▶ Play
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <button onClick={handlePlay}
+          disabled={isPlaying || phase === 'failed' || phase === 'safe'}
+          className="px-2.5 py-1.5 rounded-lg bg-green-500 text-white font-bold text-sm disabled:opacity-40 hover:bg-green-600 transition">
+          Play
         </button>
         <button onClick={handlePause} disabled={!isPlaying}
-          className="px-3 py-1.5 rounded-lg bg-yellow-500 text-white font-bold text-sm disabled:opacity-40 hover:bg-yellow-600 transition">
-          ⏸ Pause
+          className="px-2.5 py-1.5 rounded-lg bg-yellow-500 text-white font-bold text-sm disabled:opacity-40 hover:bg-yellow-600 transition">
+          Pause
         </button>
-        <button onClick={handleStep} disabled={isPlaying || phase === 'failed' || phase === 'safe'}
-          className="px-3 py-1.5 rounded-lg bg-blue-500 text-white font-bold text-sm disabled:opacity-40 hover:bg-blue-600 transition">
-          ⏭ Step
+        <button onClick={handleStepBack}
+          disabled={isPlaying || ramp <= 0}
+          className="px-2.5 py-1.5 rounded-lg bg-blue-400 text-white font-bold text-sm disabled:opacity-40 hover:bg-blue-500 transition">
+          Step
+        </button>
+        <button onClick={handleStepFwd}
+          disabled={isPlaying || phase === 'failed' || phase === 'safe'}
+          className="px-2.5 py-1.5 rounded-lg bg-blue-500 text-white font-bold text-sm disabled:opacity-40 hover:bg-blue-600 transition">
+          Step
         </button>
         <button onClick={handleReset}
-          className="px-3 py-1.5 rounded-lg bg-gray-400 text-white font-bold text-sm hover:bg-gray-500 transition">
-          ↺ Reset
+          className="px-2.5 py-1.5 rounded-lg bg-gray-400 text-white font-bold text-sm hover:bg-gray-500 transition">
+          Reset
         </button>
-        <button onClick={() => setIsSlowMo(s => !s)}
-          className={`px-3 py-1.5 rounded-lg font-bold text-sm transition ${isSlowMo ? 'bg-purple-500 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
-          🐢 Slow Mo
-        </button>
+
+        {/* Speed control */}
+        <div className="flex items-center gap-0.5 ml-1">
+          {([0.5, 1, 2] as SpeedOpt[]).map(s => (
+            <button key={s} onClick={() => setSpeed(s)}
+              className={`px-2 py-1 rounded text-xs font-bold transition ${
+                speed === s ? 'bg-purple-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+              {s === 0.5 ? 'x0.5' : s === 1 ? 'x1' : 'x2'}
+            </button>
+          ))}
+        </div>
+
         <div className="flex-1" />
-        <button onClick={handleFindFailure} disabled={failureSearching || !actors.some(a => a.active)}
-          className="px-3 py-1.5 rounded-lg bg-red-500 text-white font-bold text-sm disabled:opacity-40 hover:bg-red-600 transition">
-          {failureSearching ? '🔍 Searching…' : '💣 Find Failure Point'}
+
+        {/* View mode toggles */}
+        <button onClick={() => { setStressVision(v => !v); if (loadPath) setLoadPath(false); }}
+          className={`px-2.5 py-1.5 rounded-lg font-bold text-xs transition ${
+            stressVision ? 'bg-rose-500 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
+          Stress Vision
         </button>
+        <button onClick={() => { setLoadPath(v => !v); if (stressVision) setStressVision(false); }}
+          className={`px-2.5 py-1.5 rounded-lg font-bold text-xs transition ${
+            loadPath ? 'bg-cyan-500 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
+          Load Path
+        </button>
+        <button onClick={handleFindFailure}
+          disabled={failureSearching || !actors.some(a => a.active)}
+          className="px-2.5 py-1.5 rounded-lg bg-red-500 text-white font-bold text-sm disabled:opacity-40 hover:bg-red-600 transition">
+          {failureSearching ? 'Searching...' : 'Find Failure'}
+        </button>
+      </div>
+
+      {/* ── Load scrubber ── */}
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-gray-400 w-14 shrink-0">Load {(ramp * 100).toFixed(0)}%</span>
+        <input type="range" min={0} max={100} step={1}
+          value={Math.round(ramp * 100)}
+          onChange={handleScrub}
+          className="flex-1 accent-primary h-2" />
+        <span className="text-xs text-gray-400 w-16 text-right">
+          {trueMmDisp > 0 ? `${trueMmDisp.toFixed(1)}mm (${dispMag}x)` : '--'}
+        </span>
+      </div>
+
+      {/* ── Disp mag control ── */}
+      <div className="flex items-center gap-2">
+        <span className="text-[10px] text-gray-400 w-14 shrink-0">Disp scale</span>
+        <input type="range" min={10} max={500} step={10}
+          value={dispMag}
+          onChange={e => setDispMag(Number(e.target.value))}
+          className="flex-1 accent-primary h-1.5" />
+        <span className="text-[10px] text-gray-400 w-10 text-right">{dispMag}x</span>
       </div>
 
       {/* ── Phase banner ── */}
@@ -816,44 +1266,49 @@ export default function TestTab({ towerState }: TestTabProps) {
         </div>
       )}
 
-      {/* ── Failure result ── */}
-      {failureResult && (
-        <div className={`px-3 py-2 rounded-lg border text-sm ${failureResult.mode === 'mechanism' ? 'bg-red-50 border-red-300' : 'bg-amber-50 border-amber-300'}`}>
-          <div className="font-bold">
-            {failureResult.mode === 'mechanism' ? '🚫 Mechanism' : `💣 Failure @ ${(failureResult.failureLoad / 1000).toFixed(2)} kN`}
-          </div>
-          <div className="text-gray-600 text-xs mt-0.5">{failureResult.description}</div>
-          <div className="text-gray-500 text-xs mt-0.5 italic">{failureResult.suggestion}</div>
-        </div>
+      {/* ── Failure report card ── */}
+      {(showFailureCard || failureResult) && (
+        <FailureReportCard result={displayResult} state={towerState}
+          failureResult={failureResult ?? (failSeq ? {
+            failureLoad: ramp * (actors.find(a => a.active)?.magnitude ?? 1000),
+            memberId: failSeq.activeId,
+            mode: displayResult?.members[failSeq.activeId]?.hasBuckled ? 'buckling'
+              : displayResult?.members[failSeq.activeId]?.isTension ? 'tension' : 'compression',
+            description: `Member failed at ${(ramp * 100).toFixed(0)}% load`,
+            suggestion: displayResult?.repairSuggestion ?? 'Reinforce the failing member.',
+          } : null)} />
+      )}
+
+      {/* ── Member detail panel ── */}
+      {stressVision && selectedMemberId && (
+        <MemberDetailPanel
+          memberId={selectedMemberId}
+          state={failSeq?.cascadeTower ?? towerState}
+          result={displayResult}
+          onClose={() => setSelectedMemberId(null)}
+        />
       )}
 
       {/* ── Main layout ── */}
-      <div className="flex gap-3 items-start">
+      <div className="flex gap-2 items-start">
 
         {/* Actor panel */}
-        <div className="flex flex-col gap-1 min-w-[170px] max-w-[200px] overflow-y-auto max-h-[480px]">
+        <div className="flex flex-col gap-1 min-w-[160px] max-w-[190px] overflow-y-auto max-h-[520px]">
           <div className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Load Actors</div>
           {actors.map(a => {
             const meta = ACTOR_META[a.kind];
             if (!meta) return null;
             return (
               <div key={a.kind} className="flex flex-col">
-                <button
-                  onClick={() => toggleActor(a.kind)}
+                <button onClick={() => toggleActor(a.kind)}
                   className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-semibold transition text-left ${
-                    a.active ? 'bg-primary text-white shadow' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
-                >
+                    a.active ? 'bg-primary text-white shadow' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
                   <span className="text-base leading-none">{meta.emoji}</span>
                   <span>{meta.label}</span>
                 </button>
                 {a.active && (
-                  <ActorControlPanel
-                    actor={a}
-                    storyLevels={storyLevels}
-                    memberCount={activeMembers.length}
-                    onUpdate={updateActor}
-                  />
+                  <ActorControlPanel actor={a} storyLevels={storyLevels}
+                    memberCount={activeMembers.length} onUpdate={updateActor} />
                 )}
               </div>
             );
@@ -862,11 +1317,9 @@ export default function TestTab({ towerState }: TestTabProps) {
 
         {/* SVG canvas */}
         <div className="flex-1 min-w-0">
-          <svg
-            viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
-            width="100%"
-            style={{ background: '#fdf6e3', borderRadius: 12, display: 'block', border: '2px solid #e5d9b6' }}
-          >
+          <svg viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`} width="100%"
+            style={{ background: '#fdf6e3', borderRadius: 12, display: 'block', border: '2px solid #e5d9b6' }}>
+
             {/* Ground */}
             <rect x={0} y={GROUND_SVG_Y} width={CANVAS_W} height={CANVAS_H - GROUND_SVG_Y} fill="#d4c49a" />
             <line x1={0} y1={GROUND_SVG_Y} x2={CANVAS_W} y2={GROUND_SVG_Y} stroke="#b8a87a" strokeWidth={2} />
@@ -876,32 +1329,33 @@ export default function TestTab({ towerState }: TestTabProps) {
               <marker id="arrowhead" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
                 <polygon points="0 0, 8 3, 0 6" fill="#2563eb" />
               </marker>
+              {/* Load-path glow filter */}
+              <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+                <feGaussianBlur stdDeviation="3" result="blur" />
+                <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+              </filter>
             </defs>
 
             {/* Lightning bolt (behind structure) */}
             {actors.find(a => a.kind === 'lightning' && a.active) && (
               <LightningBolt
                 actor={actors.find(a => a.kind === 'lightning')!}
-                state={towerState}
-                ramp={ramp}
-                simTime={simTime}
-              />
+                state={towerState} ramp={ramp} simTime={simTime} />
             )}
 
-            {/* Earthquake shake wraps structure */}
+            {/* Earthquake shake wrapper */}
             <EarthquakeShake actor={earthquakeActor} simTime={simTime}>
-              {/* Support symbols */}
+
+              {/* Support triangles */}
               {towerState.supports.map(sp => {
                 const node = towerState.nodes.find(n => n.id === sp.nodeId);
                 if (!node) return null;
                 const { x, y } = modelToSVG(node.pos);
                 return (
                   <g key={sp.id}>
-                    <polygon
-                      points={`${x},${y} ${x - 10},${y + 16} ${x + 10},${y + 16}`}
+                    <polygon points={`${x},${y} ${x - 10},${y + 16} ${x + 10},${y + 16}`}
                       fill={sp.type === 'pin' ? '#8b7355' : '#a08060'}
-                      stroke="#5a4a2a" strokeWidth={1.5}
-                    />
+                      stroke="#5a4a2a" strokeWidth={1.5} />
                     {sp.type === 'roller-y' && (
                       <circle cx={x} cy={y + 18} r={4} fill="#c4a882" stroke="#5a4a2a" strokeWidth={1} />
                     )}
@@ -909,52 +1363,122 @@ export default function TestTab({ towerState }: TestTabProps) {
                 );
               })}
 
-              {/* Deformed members */}
+              {/* Members */}
               {activeMembers.map(m => {
-                const nA = towerState.nodes.find(n => n.id === m.nodeAId);
-                const nB = towerState.nodes.find(n => n.id === m.nodeBId);
-                if (!nA || !nB) return null;
-                const svgA = deformedSVG(m.nodeAId, towerState, liveResult, DISP_MAGNIFICATION);
-                const svgB = deformedSVG(m.nodeBId, towerState, liveResult, DISP_MAGNIFICATION);
-                const mr = liveResult?.members[m.id];
+                const displayTower = failSeq?.cascadeTower ?? towerState;
+                const cascadeMember = displayTower.members.find(cm => cm.id === m.id);
+                // Member may be detached in cascade state
+                const isDetached = cascadeMember ? !cascadeMember.active : false;
+                const svgA = deformedSVG(m.nodeAId, towerState, displayResult, dispMag);
+                const svgB = deformedSVG(m.nodeBId, towerState, displayResult, dispMag);
+                const mr = displayResult?.members[m.id];
                 const util = mr?.utilization ?? 0;
-                const isFailed = util >= 1.0 || mr?.hasBuckled;
-                const stroke = liveResult?.isMechanism ? '#dc2626' : utilColor(util);
+                const isInSeq = failSeq?.activeId === m.id;
+                const isAllFailed = failSeq?.allFailedIds.includes(m.id) ?? false;
+
+                // Determine member color
+                let stroke: string;
+                if (loadPath) {
+                  const opacity = loadPathOpacity(mr?.axialForce ?? 0, maxAxial);
+                  const hue = (mr?.isTension ?? true) ? '#2563eb' : '#ea580c';
+                  stroke = hue;
+                  // Load path uses a separate rendering with opacity
+                  const baseColor = materialColor(m.materialId, towerState.materials);
+                  const strokeW = m.kind === 'column' ? 8 : m.kind === 'beam' ? 6 : 4;
+                  return (
+                    <g key={m.id}>
+                      {/* Base member */}
+                      <line x1={svgA.x} y1={svgA.y} x2={svgB.x} y2={svgB.y}
+                        stroke={baseColor} strokeWidth={strokeW} strokeLinecap="round" opacity={0.4} />
+                      {/* Load path glow */}
+                      {Math.abs(mr?.axialForce ?? 0) > 10 && (
+                        <line x1={svgA.x} y1={svgA.y} x2={svgB.x} y2={svgB.y}
+                          stroke={hue} strokeWidth={strokeW * 1.5 * opacity + 1} strokeLinecap="round"
+                          opacity={opacity} filter="url(#glow)" />
+                      )}
+                    </g>
+                  );
+                } else if (stressVision) {
+                  stroke = utilColor(util);
+                } else {
+                  stroke = materialColor(m.materialId, towerState.materials);
+                }
+
+                // Failure-sequence colour override
+                if (isInSeq && failSeq) {
+                  const { stage } = failSeq;
+                  if (stage <= 1)       stroke = '#eab308';  // yellow
+                  else if (stage <= 2)  stroke = '#f97316';  // orange
+                  else if (stage <= 5)  stroke = '#dc2626';  // red
+                }
+
                 const strokeW = m.kind === 'column' ? 8 : m.kind === 'beam' ? 6 : 4;
+                const opacity = isDetached ? 0 : (isAllFailed && !isInSeq) ? 0.15 : 1;
+
+                // Click handler for Stress Vision
+                const clickable = stressVision;
+
                 return (
-                  <g key={m.id}>
-                    <line
-                      x1={svgA.x} y1={svgA.y} x2={svgB.x} y2={svgB.y}
-                      stroke={stroke} strokeWidth={strokeW} strokeLinecap="round"
-                      opacity={isFailed ? 0.7 : 1}
-                    />
-                    {isFailed && <CrackOverlay x1={svgA.x} y1={svgA.y} x2={svgB.x} y2={svgB.y} />}
+                  <g key={m.id} style={{ cursor: clickable ? 'pointer' : 'default' }}
+                    onClick={clickable ? () => setSelectedMemberId(m.id) : undefined}>
+                    <line x1={svgA.x} y1={svgA.y} x2={svgB.x} y2={svgB.y}
+                      stroke={stroke} strokeWidth={strokeW} strokeLinecap="round" opacity={opacity} />
+
+                    {/* Highlight selected member */}
+                    {selectedMemberId === m.id && stressVision && (
+                      <line x1={svgA.x} y1={svgA.y} x2={svgB.x} y2={svgB.y}
+                        stroke="#fff" strokeWidth={2} strokeLinecap="round"
+                        strokeDasharray="4,3" opacity={0.9} />
+                    )}
+
+                    {/* Crack / candy effect on failure */}
+                    {isInSeq && failSeq && failSeq.stage >= 3 && (
+                      <CrackOverlay x1={svgA.x} y1={svgA.y} x2={svgB.x} y2={svgB.y}
+                        grow={1 + (failSeq.stage - 3) * 0.6} />
+                    )}
+                    {isInSeq && failSeq && failSeq.stage >= 4 && (
+                      <CandyFailureEffect x1={svgA.x} y1={svgA.y} x2={svgB.x} y2={svgB.y}
+                        materialId={m.materialId} stage={failSeq.stage} />
+                    )}
+
+                    {/* Stress Vision: utilization % label on hover-selected */}
+                    {stressVision && selectedMemberId === m.id && mr && (
+                      <text x={(svgA.x + svgB.x) / 2} y={(svgA.y + svgB.y) / 2 - 10}
+                        fontSize="9" textAnchor="middle" fill="#1f2937" fontWeight="bold"
+                        style={{ pointerEvents: 'none' }}>
+                        {(mr.utilization * 100).toFixed(0)}%
+                      </text>
+                    )}
                   </g>
                 );
               })}
+
             </EarthquakeShake>
+
+            {/* Load Path: support reaction arrows */}
+            {loadPath && (
+              <SupportReactionArrows
+                state={towerState} result={displayResult} />
+            )}
 
             {/* Per-floor wind arrows */}
             <WindFloorArrows actors={actors} state={towerState} ramp={ramp} />
 
-            {/* Vertical force arrows (elephant/banana/roof loads) */}
-            {hasStructure && liveResult && !liveResult.isMechanism && (() => {
+            {/* Vertical force arrows */}
+            {hasStructure && displayResult && !displayResult.isMechanism && (() => {
               const arrows: ReactNode[] = [];
+              const scaledActors = actors.map(a => ({ ...a, magnitude: a.magnitude * ramp }));
+              const allLV = scaledActors.flatMap(a => computeActorLoads(towerState, a));
               towerState.nodes.forEach(node => {
-                const svgPos = modelToSVG(node.pos);
-                const scaledActors = actors.map(a => ({ ...a, magnitude: a.magnitude * ramp }));
-                const allLV = scaledActors.flatMap(a => computeActorLoads(towerState, a));
-                const nodeLV = allLV.filter(lv => lv.nodeId === node.id);
-                const totalFy = nodeLV.reduce((s, lv) => s + lv.fy, 0);
-                if (Math.abs(totalFy) > 100) {
+                const p = modelToSVG(node.pos);
+                const fy = allLV.filter(lv => lv.nodeId === node.id).reduce((s, lv) => s + lv.fy, 0);
+                if (Math.abs(fy) > 100) {
                   arrows.push(
-                    <ForceArrow key={`fy-${node.id}`}
-                      x={svgPos.x} y={svgPos.y}
-                      magnitude={Math.min(35, Math.abs(totalFy) / 2000)}
-                      angle={totalFy < 0 ? 90 : 270}
-                      label={`${(Math.abs(totalFy) / 1000).toFixed(1)}kN`}
-                      color="#7c3aed" scale={1}
-                    />,
+                    <ForceArrow key={`fy-${node.id}`} x={p.x} y={p.y}
+                      magnitude={Math.min(35, Math.abs(fy) / 2000)}
+                      angle={fy < 0 ? 90 : 270}
+                      label={`${(Math.abs(fy) / 1000).toFixed(1)}kN`}
+                      color="#7c3aed" scale={1} />,
                   );
                 }
               });
@@ -963,12 +1487,12 @@ export default function TestTab({ towerState }: TestTabProps) {
 
             {/* Banana stacks */}
             {actors.filter(a => a.kind === 'banana' && a.active).map(a => (
-              <BananaStack key="banana-stack" actor={a} state={towerState} ramp={ramp} />
+              <BananaStack key="banana" actor={a} state={towerState} ramp={ramp} />
             ))}
 
             {/* Elephant entry */}
             {actors.filter(a => a.kind === 'elephant' && a.active).map(a => (
-              <ElephantEntry key="elephant-entry" actor={a} state={towerState} ramp={ramp} />
+              <ElephantEntry key="elephant" actor={a} state={towerState} ramp={ramp} />
             ))}
 
             {/* Wolf sprite */}
@@ -982,58 +1506,74 @@ export default function TestTab({ towerState }: TestTabProps) {
             ))}
 
             {/* Earthquake ground waves */}
-            {earthquakeActor && isPlaying && (
-              <text
-                x={CANVAS_W / 2 + Math.sin(simTime * 12) * 3}
-                y={GROUND_SVG_Y + 14}
-                textAnchor="middle" fontSize="11" fill="#7a6040" fontFamily="Space Mono, monospace"
-              >
-                〰〰〰〰〰〰〰〰〰〰〰〰〰〰
+            {earthquakeActor && isPlaying && !reducedMotion && (
+              <text x={CANVAS_W / 2 + Math.sin(simTime * 12) * 3} y={GROUND_SVG_Y + 14}
+                textAnchor="middle" fontSize="11" fill="#7a6040" fontFamily="Space Mono,monospace">
+                ~~~~~~~~~~~~~~~~~~~~~
               </text>
             )}
 
-            {/* Load ramp bar */}
-            <rect x={8} y={CANVAS_H - 14} width={CANVAS_W - 16} height={6} rx={3} fill="#e5e7eb" />
-            <rect x={8} y={CANVAS_H - 14} width={(CANVAS_W - 16) * ramp} height={6} rx={3}
-              fill={phase === 'failed' ? '#dc2626' : phase === 'safe' ? '#22c55e' : '#3b82f6'} />
-            <text x={CANVAS_W / 2} y={CANVAS_H - 4} textAnchor="middle" fontSize="9" fill="#6b7280"
-              fontFamily="Space Mono,monospace">
-              Load {(ramp * 100).toFixed(0)}%
-            </text>
           </svg>
+
+          {/* Stress Vision legend */}
+          {stressVision && <StressVisionLegend />}
+          {stressVision && !selectedMemberId && (
+            <div className="text-[10px] text-gray-400 italic mt-1">Click a member to inspect it.</div>
+          )}
+          {loadPath && (
+            <div className="flex gap-3 text-[10px] mt-1 flex-wrap">
+              <span className="flex items-center gap-1">
+                <span className="inline-block w-6 h-1 bg-blue-600 rounded" /> Tension
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="inline-block w-6 h-1 bg-orange-500 rounded" /> Compression
+              </span>
+              <span className="text-gray-400">Glow = relative axial force magnitude</span>
+            </div>
+          )}
         </div>
 
         {/* Doll + info panel */}
-        <div className="flex flex-col items-center gap-2 min-w-[90px]">
-          <DollAvatar doll={getState().dolls[getState().activeDollIndex]} showPose={dollPose} size={72} />
+        <div className="flex flex-col items-center gap-2 min-w-[88px]">
+          <DollAvatar doll={getState().dolls[getState().activeDollIndex]} showPose={dollPose} size={68} />
           <div className={`text-xs font-bold text-center px-1 py-0.5 rounded ${
-            phase === 'failed' ? 'text-red-600' :
-            phase === 'safe' ? 'text-green-600' :
-            phase === 'warning' ? 'text-orange-600' : 'text-gray-500'
-          }`}>
-            {phase === 'idle' ? 'Ready' : phase === 'playing' ? 'Testing…' :
-             phase === 'warning' ? 'Watch out!' : phase === 'failed' ? 'Failed!' : 'Safe! 🎉'}
+            phase === 'failed' ? 'text-red-600' : phase === 'safe' ? 'text-green-600' :
+            phase === 'warning' ? 'text-orange-600' : 'text-gray-500'}`}>
+            {phase === 'idle' ? 'Ready' : phase === 'playing' ? 'Testing...' :
+             phase === 'warning' ? 'Watch out!' : phase === 'failed' ? 'Failed!' : 'Safe!'}
           </div>
 
-          {liveResult && !liveResult.isMechanism && (
-            <div className="text-center">
-              <div className="text-[10px] text-gray-400 uppercase tracking-wide">SF</div>
-              <div className={`text-base font-bold font-mono ${
-                liveResult.safetyFactor >= 1.5 ? 'text-green-600' :
-                liveResult.safetyFactor >= 1.0 ? 'text-orange-500' : 'text-red-600'
-              }`}>{liveResult.safetyFactor.toFixed(2)}</div>
-            </div>
-          )}
-          {liveResult?.isMechanism && (
-            <div className="text-xs text-red-600 font-bold text-center">Mechanism!</div>
-          )}
-          {liveResult && !liveResult.isMechanism && maxUtil > 0.05 && (
-            <div className="text-center">
-              <div className="text-[10px] text-gray-400 uppercase tracking-wide">Max util</div>
-              <div className="text-sm font-bold font-mono" style={{ color: utilColor(maxUtil) }}>
-                {(maxUtil * 100).toFixed(0)}%
+          {displayResult && !displayResult.isMechanism && (
+            <>
+              <div className="text-center">
+                <div className="text-[9px] text-gray-400 uppercase tracking-wide">SF</div>
+                <div className={`text-base font-bold font-mono ${
+                  displayResult.safetyFactor >= 1.5 ? 'text-green-600' :
+                  displayResult.safetyFactor >= 1.0 ? 'text-orange-500' : 'text-red-600'}`}>
+                  {displayResult.safetyFactor.toFixed(2)}
+                </div>
               </div>
-            </div>
+              {maxUtil > 0.05 && (
+                <div className="text-center">
+                  <div className="text-[9px] text-gray-400 uppercase tracking-wide">Max util</div>
+                  <div className="text-sm font-bold font-mono" style={{ color: utilColor(maxUtil) }}>
+                    {(maxUtil * 100).toFixed(0)}%
+                  </div>
+                </div>
+              )}
+              {trueMmDisp > 0.001 && (
+                <div className="text-center">
+                  <div className="text-[9px] text-gray-400 uppercase tracking-wide">Disp</div>
+                  <div className="text-xs font-mono text-blue-600">
+                    {trueMmDisp.toFixed(2)}mm
+                  </div>
+                  <div className="text-[8px] text-gray-400">{dispMag}x visual</div>
+                </div>
+              )}
+            </>
+          )}
+          {displayResult?.isMechanism && (
+            <div className="text-xs text-red-600 font-bold text-center">Mechanism!</div>
           )}
 
           {/* Active load summary */}
@@ -1052,20 +1592,26 @@ export default function TestTab({ towerState }: TestTabProps) {
         </div>
       </div>
 
-      {/* ── Utilisation legend ── */}
-      <div className="flex gap-2 text-xs flex-wrap">
-        {[
-          { color: '#22c55e', label: 'Safe (<50%)' },
-          { color: '#eab308', label: 'Loaded (50–80%)' },
-          { color: '#f97316', label: 'Warning (80–100%)' },
-          { color: '#dc2626', label: 'Failed (>100%)' },
-        ].map(({ color, label }) => (
-          <div key={label} className="flex items-center gap-1">
-            <div className="w-3 h-3 rounded-sm flex-shrink-0" style={{ background: color }} />
-            <span className="text-gray-500">{label}</span>
-          </div>
-        ))}
-      </div>
+      {/* ── Normal utilization legend (when Stress Vision off) ── */}
+      {!stressVision && !loadPath && (
+        <div className="flex gap-2 text-xs flex-wrap">
+          {[
+            { color: '#22c55e', label: 'Safe (<50%)' },
+            { color: '#eab308', label: '50-80%' },
+            { color: '#f97316', label: '80-95%' },
+            { color: '#dc2626', label: '95-100%' },
+            { color: '#7f1d1d', label: 'Failed' },
+          ].map(({ color, label }) => (
+            <div key={label} className="flex items-center gap-1">
+              <div className="w-3 h-3 rounded-sm flex-shrink-0" style={{ background: color }} />
+              <span className="text-gray-500">{label}</span>
+            </div>
+          ))}
+          <span className="text-gray-400 italic text-[10px]">
+            Members shown in material color; bands show utilization
+          </span>
+        </div>
+      )}
 
     </div>
   );
