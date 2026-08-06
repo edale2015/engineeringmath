@@ -789,8 +789,9 @@ function EarthquakeShake({ actor, simTime, ramp, children }: {
 // ─── SVG: Wolf sprite ─────────────────────────────────────────────────────────
 // Drawn at local origin (0,0) = body centre facing RIGHT.
 // Parent <g> handles position & horizontal flip.
-function SvgWolfBody({ phase, simTime, isGusting, isHowling, reducedMotion }: {
-  phase: AnimPhase; simTime: number; isGusting: boolean; isHowling: boolean; reducedMotion: boolean;
+function SvgWolfBody({ phase, simTime, isGusting, isHowling, reducedMotion, soundEnabled }: {
+  phase: AnimPhase; simTime: number; isGusting: boolean; isHowling: boolean;
+  reducedMotion: boolean; soundEnabled: boolean;
 }) {
   const walkT = reducedMotion ? 0 : simTime * 8;
   const swing = Math.sin(walkT);
@@ -897,8 +898,8 @@ function SvgWolfBody({ phase, simTime, isGusting, isHowling, reducedMotion }: {
         </g>
       ))}
 
-      {/* Howl indicator — musical note above head when safe */}
-      {isHowling && !reducedMotion && (
+      {/* Howl indicator — musical note above head when safe; suppressed when muted */}
+      {isHowling && !reducedMotion && soundEnabled && (
         <g className="wolf-howl">
           <text x={10} y={-44} fontSize="13" textAnchor="middle" opacity={0.85}>🎵</text>
         </g>
@@ -907,9 +908,9 @@ function SvgWolfBody({ phase, simTime, isGusting, isHowling, reducedMotion }: {
   );
 }
 
-function WolfSprite({ actor, simTime, ramp, simPhase, reducedMotion }: {
+function WolfSprite({ actor, simTime, ramp, simPhase, reducedMotion, soundEnabled }: {
   actor: LoadActorState; simTime: number; ramp: number;
-  simPhase: SimPhase; reducedMotion: boolean;
+  simPhase: SimPhase; reducedMotion: boolean; soundEnabled: boolean;
 }) {
   if (!actor.active) return null;
   const phase = actorPhase(ramp, ramp > 0);
@@ -934,7 +935,7 @@ function WolfSprite({ actor, simTime, ramp, simPhase, reducedMotion }: {
       transform={`translate(${x},${y}) scale(${isRight ? 1 : -1},1)`}>
       <SvgWolfBody phase={isHowling ? 'reacting' : phase}
         simTime={simTime} isGusting={isGusting} isHowling={isHowling}
-        reducedMotion={reducedMotion} />
+        reducedMotion={reducedMotion} soundEnabled={soundEnabled} />
       {/* Speed label */}
       <text x={0} y={14} fontSize="8" textAnchor="middle" fill="#6b21a8"
         transform={`scale(${isRight ? 1 : -1},1)`}>
@@ -1337,6 +1338,19 @@ function ActorControlPanel({
               className="text-xs border rounded px-1 py-0.5 flex-1">
               {floorOpts.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
+          </div>
+          {/* Stacking speed: rampRate scales how fast bundles appear and load builds */}
+          <div className="flex items-center gap-1">
+            <span className="text-gray-400 w-14 shrink-0">Stack speed</span>
+            <div className="flex gap-1">
+              {([0.5, 1, 2] as const).map(r => (
+                <button key={r} onClick={() => setParam('rampRate', r)}
+                  className={`px-2 py-0.5 rounded text-xs font-semibold transition ${
+                    (actor.params?.rampRate ?? 1) === r ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                  {r === 0.5 ? 'Slow' : r === 1 ? 'Normal' : 'Fast'}
+                </button>
+              ))}
+            </div>
           </div>
           {/* Bundle weight: heavier bundles increase vertical load per bundle — wired to solver */}
           <div className="flex items-center gap-1">
@@ -2365,7 +2379,7 @@ export default function TestTab({ towerState }: TestTabProps) {
             {/* Wolf sprite */}
             {actors.filter(a => a.kind === 'wolf' && a.active).map(a => (
               <WolfSprite key="wolf" actor={a} simTime={simTime} ramp={ramp}
-                simPhase={phase} reducedMotion={reducedMotion} />
+                simPhase={phase} reducedMotion={reducedMotion} soundEnabled={soundEnabled} />
             ))}
 
             {/* Monkey sprite */}
