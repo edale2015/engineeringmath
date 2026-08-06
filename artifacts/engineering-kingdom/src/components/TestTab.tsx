@@ -284,7 +284,7 @@ function SupportReactionArrows({ state, result }: {
         </g>,
       );
     }
-    // Vertical reaction
+    // Vertical reaction — uses a separate purple marker distinct from the cyan horizontal one
     if (Math.abs(ry) > 10) {
       const dir = ry > 0 ? -1 : 1; // SVG y is flipped
       const len = Math.min(40, Math.abs(ry) / 500);
@@ -293,7 +293,7 @@ function SupportReactionArrows({ state, result }: {
           <line
             x1={pos.x} y1={pos.y}
             x2={pos.x} y2={pos.y + dir * len}
-            stroke="#7c3aed" strokeWidth={2} markerEnd="url(#arrow-react)"
+            stroke="#7c3aed" strokeWidth={2} markerEnd="url(#arrow-react-v)"
           />
           <text x={pos.x + 5} y={pos.y + dir * (len / 2)}
             fontSize="8" fill="#7c3aed" textAnchor="start" fontWeight="600">
@@ -306,8 +306,13 @@ function SupportReactionArrows({ state, result }: {
   return (
     <>
       <defs>
+        {/* Horizontal reaction — cyan */}
         <marker id="arrow-react" markerWidth="6" markerHeight="5" refX="6" refY="2.5" orient="auto">
           <polygon points="0 0, 6 2.5, 0 5" fill="#0891b2" />
+        </marker>
+        {/* Vertical reaction — purple */}
+        <marker id="arrow-react-v" markerWidth="6" markerHeight="5" refX="6" refY="2.5" orient="auto">
+          <polygon points="0 0, 6 2.5, 0 5" fill="#7c3aed" />
         </marker>
       </defs>
       {arrows}
@@ -1752,6 +1757,7 @@ export default function TestTab({ towerState }: TestTabProps) {
   // View modes
   const [stressVision, setStressVision]     = useState(false);
   const [loadPath, setLoadPath]             = useState(false);
+  const [xRayMode, setXRayMode]             = useState(false);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [dispMag, setDispMag]               = useState(DISP_MAG_DEFAULT);
 
@@ -2149,12 +2155,24 @@ export default function TestTab({ towerState }: TestTabProps) {
         <div className="flex-1" />
 
         {/* View mode toggles */}
-        <button onClick={() => { setStressVision(v => !v); if (loadPath) setLoadPath(false); }}
+        <button
+          onClick={() => {
+            setXRayMode(v => !v);
+            if (stressVision) setStressVision(false);
+            if (loadPath) setLoadPath(false);
+          }}
+          className={`px-2.5 py-1.5 rounded-lg font-bold text-xs transition ${
+            xRayMode ? 'bg-cyan-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-cyan-50'}`}
+          aria-label={xRayMode ? 'Switch to Normal view' : 'Switch to X-Ray view'}
+          title="X-Ray: utilization colors, T/C labels, reaction arrows, per-member equations">
+          {xRayMode ? '🔬 X-Ray' : '👁 Normal'}
+        </button>
+        <button onClick={() => { setStressVision(v => !v); if (loadPath) setLoadPath(false); if (xRayMode) setXRayMode(false); }}
           className={`px-2.5 py-1.5 rounded-lg font-bold text-xs transition ${
             stressVision ? 'bg-rose-500 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
           Stress Vision
         </button>
-        <button onClick={() => { setLoadPath(v => !v); if (stressVision) setStressVision(false); }}
+        <button onClick={() => { setLoadPath(v => !v); if (stressVision) setStressVision(false); if (xRayMode) setXRayMode(false); }}
           className={`px-2.5 py-1.5 rounded-lg font-bold text-xs transition ${
             loadPath ? 'bg-cyan-500 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
           Load Path
@@ -2209,14 +2227,19 @@ export default function TestTab({ towerState }: TestTabProps) {
           } : null)} />
       )}
 
-      {/* ── Member detail panel ── */}
-      {stressVision && selectedMemberId && (
+      {/* ── Member detail panel (Stress Vision or X-Ray) ── */}
+      {(stressVision || xRayMode) && selectedMemberId && (
         <MemberDetailPanel
           memberId={selectedMemberId}
           state={failSeq?.cascadeTower ?? towerState}
           result={displayResult}
           onClose={() => setSelectedMemberId(null)}
         />
+      )}
+      {xRayMode && !selectedMemberId && displayResult && !displayResult.isMechanism && (
+        <div className="text-[10px] text-cyan-600 italic px-1">
+          🔬 X-Ray active — click any member to inspect stress equations
+        </div>
       )}
 
       {/* ── Main layout ── */}
@@ -2335,7 +2358,7 @@ export default function TestTab({ towerState }: TestTabProps) {
                       )}
                     </g>
                   );
-                } else if (stressVision) {
+                } else if (stressVision || xRayMode) {
                   stroke = utilColor(util);
                 } else {
                   stroke = materialColor(m.materialId, towerState.materials);
@@ -2352,18 +2375,33 @@ export default function TestTab({ towerState }: TestTabProps) {
                 const strokeW = m.kind === 'column' ? 8 : m.kind === 'beam' ? 6 : 4;
                 const opacity = isDetached ? 0 : (isAllFailed && !isInSeq) ? 0.15 : 1;
 
-                // Click handler for Stress Vision
-                const clickable = stressVision;
+                // Click handler active in Stress Vision or X-Ray mode
+                const clickable = stressVision || xRayMode;
+
+                // Material-specific CSS failure animation class (all six material IDs covered)
+                const failAnimClass = isInSeq && failSeq && failSeq.stage >= 2
+                  ? (() => {
+                      switch (m.materialId) {
+                        case 'marshmallow': return 'marshmallow-squish';
+                        case 'licorice':    return 'licorice-stretch';
+                        case 'wafer-stick': return 'wafer-crumble';
+                        case 'candy-cane':  return 'candy-cane-spiral';
+                        case 'gummy-bear':  return 'gummy-wobble';
+                        default:            return 'choc-chip-fracture';
+                      }
+                    })()
+                  : undefined;
 
                 return (
                   <g key={m.id} style={{ cursor: clickable ? 'pointer' : 'default' }}
-                    onClick={clickable ? () => setSelectedMemberId(m.id) : undefined}>
+                    onClick={clickable ? () => setSelectedMemberId(m.id) : undefined}
+                    className={failAnimClass}>
                     <line x1={svgA.x} y1={svgA.y} x2={svgB.x} y2={svgB.y}
                       stroke={stroke} strokeWidth={strokeW} strokeLinecap="round" opacity={opacity}
                       style={{ transition: 'stroke 0.45s ease, opacity 0.4s ease' }} />
 
                     {/* Highlight selected member */}
-                    {selectedMemberId === m.id && stressVision && (
+                    {selectedMemberId === m.id && (stressVision || xRayMode) && (
                       <line x1={svgA.x} y1={svgA.y} x2={svgB.x} y2={svgB.y}
                         stroke="#fff" strokeWidth={2} strokeLinecap="round"
                         strokeDasharray="4,3" opacity={0.9} />
@@ -2391,19 +2429,43 @@ export default function TestTab({ towerState }: TestTabProps) {
                 );
               })}
 
+              {/* X-Ray mode: T/C axial-force labels on every active member */}
+              {xRayMode && displayResult && !displayResult.isMechanism && activeMembers.map(m => {
+                const svgA = deformedSVG(m.nodeAId, towerState, displayResult, dispMag);
+                const svgB = deformedSVG(m.nodeBId, towerState, displayResult, dispMag);
+                const mr = displayResult.members[m.id];
+                if (!mr) return null;
+                const cx = (svgA.x + svgB.x) / 2;
+                const cy = (svgA.y + svgB.y) / 2;
+                const tag = mr.isTension ? 'T' : 'C';
+                const color = mr.isTension ? '#2563eb' : '#ea580c';
+                const kN = (Math.abs(mr.axialForce) / 1000).toFixed(1);
+                return (
+                  <g key={`xray-tc-${m.id}`} style={{ pointerEvents: 'none' }}>
+                    <rect x={cx - 26} y={cy - 17} width={52} height={15} rx={3}
+                      fill="white" opacity={0.9} stroke={color} strokeWidth={0.6} />
+                    <text x={cx} y={cy - 6} textAnchor="middle" fontSize={8}
+                      fontWeight="bold" fill={color} fontFamily="monospace">
+                      {tag} {kN}kN
+                    </text>
+                  </g>
+                );
+              })}
             </EarthquakeShake>
 
-            {/* Load Path: support reaction arrows */}
-            {loadPath && (
+            {/* Load Path or X-Ray: support reaction arrows */}
+            {(loadPath || xRayMode) && (
               <SupportReactionArrows
                 state={towerState} result={displayResult} />
             )}
 
-            {/* Per-floor wind and roof-gust arrows — uses pre-scaled displayActors */}
-            <WindFloorArrows actors={actors} scaledActors={displayActors} state={towerState} ramp={ramp} />
+            {/* Per-floor wind and roof-gust arrows — visible in X-Ray or Load Path mode only */}
+            {(xRayMode || loadPath) && (
+              <WindFloorArrows actors={actors} scaledActors={displayActors} state={towerState} ramp={ramp} />
+            )}
 
-            {/* Vertical force arrows */}
-            {hasStructure && displayResult && !displayResult.isMechanism && (() => {
+            {/* Vertical force arrows — visible in X-Ray or Load Path mode only */}
+            {(xRayMode || loadPath) && hasStructure && displayResult && !displayResult.isMechanism && (() => {
               const arrows: ReactNode[] = [];
               const allLV = displayActors.flatMap(a => computeActorLoads(towerState, a));
               towerState.nodes.forEach(node => {
@@ -2488,8 +2550,8 @@ export default function TestTab({ towerState }: TestTabProps) {
             );
           })()}
 
-          {/* Stress Vision legend */}
-          {stressVision && <StressVisionLegend />}
+          {/* Stress Vision / X-Ray legend */}
+          {(stressVision || xRayMode) && <StressVisionLegend />}
           {stressVision && !selectedMemberId && (
             <div className="text-[10px] text-gray-400 italic mt-1">Click a member to inspect it.</div>
           )}

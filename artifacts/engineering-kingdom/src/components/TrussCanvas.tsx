@@ -6,7 +6,7 @@
  *   Model coords: x in metres, origin at tower base centre; y = 0 is ground.
  *   SVG coords: derived by modelToSVG(). Y increases downward.
  */
-import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import { useState, useCallback, useEffect, useRef, useMemo, type ReactElement } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import DollAvatar, { type DollPose } from '@/components/DollAvatar';
@@ -190,6 +190,8 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
   const justPlacedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Hover state — drives the candy-hover halo
   const [hoveredMemberId, setHoveredMemberId] = useState<string | null>(null);
+  // Engineering X-Ray mode: T/C labels, utilization colors, reaction arrows, stress equation
+  const [xRayMode, setXRayMode] = useState(false);
 
   // ── Deformation display ───────────────────────────────────────────────────
   // Visual amplification factor for nodal displacements. 0 = off (undeformed).
@@ -899,13 +901,20 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
 
     const isHovered = !isGhost && hoveredMemberId === m.id;
 
+    // Build-tab failure warning: use a non-terminal looping pulse so the member
+    // stays visible and clickable. The terminal animations (licorice-stretch, etc.)
+    // belong only to TestTab's cascade/removal lifecycle.
+    const matFailureClass = !isGhost && util >= 1.0 ? 'candy-fail-warn' : undefined;
+    const gClassName = [isJustPlaced ? 'candy-member-pop' : undefined, matFailureClass]
+      .filter(Boolean).join(' ') || undefined;
+
     return (
       <g key={m.id}
         onClick={() => !isGhost && selectMember(m.id)}
         onPointerEnter={() => !isGhost && setHoveredMemberId(m.id)}
         onPointerLeave={() => setHoveredMemberId(id => id === m.id ? null : id)}
         style={{ cursor: 'pointer' }}
-        className={isJustPlaced ? 'candy-member-pop' : undefined}>
+        className={gClassName}>
         {/* Hover halo — white brightness ring, distinct from yellow selection halo */}
         {isHovered && !isSelected && (
           <rect x={cx - len / 2 - 4} y={cy - halfW - 4}
@@ -938,8 +947,23 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
           <g data-type="member" data-id={m.id} className={stressAnimClass}>
             {renderCandyBody(pA, pB, m.materialId, halfW)}
 
-            {/* Stress colour overlay — transitions smoothly as utilization rises */}
-            {stressOverlayColor && (
+            {/* X-Ray mode: strong utilization-color overlay — members read green→yellow→orange→red.
+                Zero-force members show green (safe) rather than the material colour fallback,
+                because in X-Ray mode the solver has run and any member with util=0 is genuinely safe. */}
+            {xRayMode && memberResult && (
+              <rect
+                x={cx - len / 2} y={cy - halfW}
+                width={len} height={halfW * 2} rx={halfW}
+                transform={`rotate(${angle}, ${cx}, ${cy})`}
+                fill={util <= 0 ? '#06A77D' : utilizationColor(util, MAT_COLORS[m.materialId] ?? '#888')}
+                opacity={0.82}
+                style={{ transition: 'fill 0.5s ease' }}
+                pointerEvents="none"
+              />
+            )}
+
+            {/* Stress colour overlay — transitions smoothly as utilization rises (Normal mode) */}
+            {!xRayMode && stressOverlayColor && (
               <rect
                 x={cx - len / 2} y={cy - halfW}
                 width={len} height={halfW * 2} rx={halfW}
@@ -1208,6 +1232,114 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     return { dx, dy, len, ang: ang!, Fx, Fy, Fd };
   }, [inspectorData]);
 
+  // ── Engineering X-Ray overlays (T/C labels, reaction arrows, wind vectors) ──
+
+  function renderXRayOverlays() {
+    if (!solverResult || solverResult.isMechanism) return null;
+
+    return (
+      <>
+        <defs>
+          <marker id="xray-arrow-h" markerWidth="6" markerHeight="5" refX="5" refY="2.5" orient="auto">
+            <polygon points="0 0, 6 2.5, 0 5" fill="#0891b2" />
+          </marker>
+          <marker id="xray-arrow-v" markerWidth="6" markerHeight="5" refX="5" refY="2.5" orient="auto">
+            <polygon points="0 0, 6 2.5, 0 5" fill="#7c3aed" />
+          </marker>
+          <marker id="xray-arrow-wind" markerWidth="6" markerHeight="5" refX="5" refY="2.5" orient="auto">
+            <polygon points="0 0, 6 2.5, 0 5" fill="#2563eb" />
+          </marker>
+        </defs>
+
+        {/* T/C axial force labels on every active member */}
+        {state.members.filter(m => m.active && !m.isGhost).map(m => {
+          const nA = state.nodes.find(n => n.id === m.nodeAId);
+          const nB = state.nodes.find(n => n.id === m.nodeBId);
+          if (!nA || !nB) return null;
+          const pA = getNodeSVGPos(nA);
+          const pB = getNodeSVGPos(nB);
+          const mr = solverResult!.members[m.id];
+          if (!mr) return null;
+          const cx = (pA.x + pB.x) / 2;
+          const cy = (pA.y + pB.y) / 2;
+          const tag = mr.isTension ? 'T' : 'C';
+          const color = mr.isTension ? '#2563eb' : '#ea580c';
+          const kN = (Math.abs(mr.axialForce) / 1000).toFixed(1);
+          return (
+            <g key={`xray-tc-${m.id}`} style={{ pointerEvents: 'none' }}>
+              <rect x={cx - 26} y={cy - 17} width={52} height={15} rx={3}
+                fill="white" opacity={0.9} stroke={color} strokeWidth={0.6} />
+              <text x={cx} y={cy - 6} textAnchor="middle" fontSize={8}
+                fontWeight="bold" fill={color} fontFamily="monospace">
+                {tag} {kN}kN
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Support reaction arrows */}
+        {state.supports.flatMap(sp => {
+          const node = state.nodes.find(n => n.id === sp.nodeId);
+          if (!node) return [];
+          const r = solverResult!.reactions[sp.id];
+          if (!r) return [];
+          const pos = modelToSVG(node.pos);
+          const out: ReactElement[] = [];
+          if (Math.abs(r.x) > 50) {
+            const dir = r.x > 0 ? 1 : -1;
+            const len = Math.min(38, 10 + Math.abs(r.x) / 800);
+            out.push(
+              <g key={`xray-rx-${sp.id}`} style={{ pointerEvents: 'none' }}>
+                <line x1={pos.x} y1={pos.y} x2={pos.x + dir * len} y2={pos.y}
+                  stroke="#0891b2" strokeWidth={2.5} markerEnd="url(#xray-arrow-h)" />
+                <text x={pos.x + dir * (len / 2)} y={pos.y - 7}
+                  fontSize={8} fill="#0891b2" textAnchor="middle" fontWeight="700">
+                  {(Math.abs(r.x) / 1000).toFixed(1)}kN
+                </text>
+              </g>,
+            );
+          }
+          if (Math.abs(r.y) > 50) {
+            const dir = r.y > 0 ? -1 : 1; // SVG y is flipped
+            const len = Math.min(38, 10 + Math.abs(r.y) / 800);
+            out.push(
+              <g key={`xray-ry-${sp.id}`} style={{ pointerEvents: 'none' }}>
+                <line x1={pos.x} y1={pos.y} x2={pos.x} y2={pos.y + dir * len}
+                  stroke="#7c3aed" strokeWidth={2.5} markerEnd="url(#xray-arrow-v)" />
+                <text x={pos.x + 7} y={pos.y + dir * (len / 2 + 4)}
+                  fontSize={8} fill="#7c3aed" textAnchor="start" fontWeight="700">
+                  {(Math.abs(r.y) / 1000).toFixed(1)}kN
+                </text>
+              </g>,
+            );
+          }
+          return out;
+        })}
+
+        {/* Wind force vectors at free nodes (proportional to height) */}
+        {windForce > 0 && (() => {
+          const supportedIds = new Set(state.supports.map(s => s.nodeId));
+          const freeNodes = state.nodes.filter(n => !supportedIds.has(n.id) && n.pos.y > 0);
+          const totalH = freeNodes.reduce((s, n) => s + Math.max(0, n.pos.y), 0);
+          if (totalH === 0) return null;
+          return freeNodes.map(node => {
+            const frac = Math.max(0, node.pos.y) / totalH;
+            const fx = windForce * frac;
+            if (fx < 80) return null;
+            const pos = modelToSVG(node.pos);
+            const len = Math.min(28, 8 + fx / 400);
+            return (
+              <g key={`xray-wind-${node.id}`} style={{ pointerEvents: 'none' }}>
+                <line x1={pos.x - len} y1={pos.y} x2={pos.x - 3} y2={pos.y}
+                  stroke="#2563eb" strokeWidth={2} markerEnd="url(#xray-arrow-wind)" opacity={0.75} />
+              </g>
+            );
+          });
+        })()}
+      </>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-4">
       {/* Toolbar */}
@@ -1231,6 +1363,19 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
             ))}
           </select>
         </div>
+        {/* Engineering X-Ray toggle */}
+        <button
+          onClick={() => setXRayMode(v => !v)}
+          className={`px-2 py-1 rounded text-xs font-bold border transition ${
+            xRayMode
+              ? 'bg-cyan-600 text-white border-cyan-700'
+              : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-cyan-50 hover:border-cyan-300'}`}
+          title="Toggle Engineering X-Ray: utilization colors, T/C labels, reaction arrows, stress equations"
+          aria-label={xRayMode ? 'Switch to Normal view' : 'Switch to X-Ray view'}
+        >
+          {xRayMode ? '🔬 X-Ray' : '👁 Normal'}
+        </button>
+
         {/* Wind load slider */}
         <div className="flex items-center gap-2 ml-auto">
           <span className="text-xs text-muted-foreground">🌬 Wind:</span>
@@ -1432,6 +1577,9 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
 
               {/* Keyboard cursor */}
               {renderKbCursor()}
+
+              {/* Engineering X-Ray overlays */}
+              {xRayMode && renderXRayOverlays()}
             </g>
 
             {/* Arrow head marker (outside transform so it's not scaled) */}
@@ -1497,6 +1645,7 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
 
       {/* ── Inspector + Geometry panels ─────────────────────────────── */}
       {inspectorData && (
+        <>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Member Inspector */}
           <div className="rounded-xl border-2 border-blue-200 bg-blue-50 p-4 space-y-3" data-testid="member-inspector">
@@ -1621,6 +1770,71 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
             </div>
           )}
         </div>
+
+        {/* X-Ray equation panel — shows governing stress equation for selected member */}
+        {xRayMode && inspectorData && solverResult?.members?.[inspectorData.m.id] && (() => {
+          const mr = solverResult!.members[inspectorData.m.id];
+          const areaCm2 = (inspectorData.m.area * 10000).toFixed(0);
+          const axialKN = (mr.axialForce / 1000).toFixed(2);
+          const stressMPa = (Math.abs(mr.stress) / 1e6).toFixed(2);
+          const utilPct = (mr.utilization * 100).toFixed(0);
+          const uColor = utilizationColor(mr.utilization, '#888');
+
+          // Governing capacity: for compression, use min(material strength, Euler buckling)
+          // This matches how the solver computes utilization = |F| / min(Pc, Pcr)
+          const isGoverningBuckling =
+            !mr.isTension && mr.bucklingCapacity < inspectorData.m.compressiveCapacity;
+          const govCapN = mr.isTension
+            ? inspectorData.m.tensileCapacity
+            : Math.min(inspectorData.m.compressiveCapacity, mr.bucklingCapacity);
+          const govCapKN = (govCapN / 1000).toFixed(1);
+          const govCapMPa = (govCapN / inspectorData.m.area / 1e6).toFixed(2);
+
+          return (
+            <div className="rounded-xl border-2 border-cyan-200 bg-cyan-50 p-4 space-y-2 text-xs font-mono eq-fade-in"
+              data-testid="xray-equation-panel">
+              <div className="font-bold text-cyan-800 text-sm uppercase tracking-wide">🔬 X-Ray: Governing Equations</div>
+              <div className="bg-white rounded p-2 border border-cyan-100 space-y-1">
+                <div className="text-[10px] text-gray-400 uppercase">Axial stress</div>
+                <div>σ = F / A = {axialKN} kN / {areaCm2} cm²</div>
+                <div className="font-bold" style={{ color: mr.isTension ? '#2563eb' : '#ea580c' }}>
+                  σ = {stressMPa} MPa ({mr.isTension ? 'tension ↑' : 'compression ↓'})
+                </div>
+              </div>
+              <div className="bg-white rounded p-2 border border-cyan-100 space-y-1">
+                <div className="text-[10px] text-gray-400 uppercase">
+                  Utilization check
+                  {isGoverningBuckling && (
+                    <span className="text-orange-600 ml-1">(buckling governs)</span>
+                  )}
+                </div>
+                {/* Utilization = |F| / F_governing — matches the solver exactly */}
+                <div>util = |F| / F_gov = |{axialKN}| / {govCapKN} kN</div>
+                <div className="text-[9px] text-gray-400">
+                  F_gov = {isGoverningBuckling
+                    ? `Pcr (buckling) = ${govCapKN} kN`
+                    : `${mr.isTension ? 'tensile' : 'compressive'} strength = ${govCapMPa} MPa × A`}
+                </div>
+                <div className="font-bold" style={{ color: uColor }}>
+                  util = {utilPct}%&nbsp;
+                  {mr.utilization < 1 ? '✓ safe' : '✗ FAILED'}
+                </div>
+              </div>
+              {!mr.isTension && (
+                <div className="bg-white rounded p-2 border border-cyan-100 space-y-1">
+                  <div className="text-[10px] text-gray-400 uppercase">Euler buckling</div>
+                  <div>Pcr = π²EI / L² = {(mr.bucklingCapacity / 1000).toFixed(1)} kN</div>
+                  <div>Pc (material) = {(inspectorData.m.compressiveCapacity / 1000).toFixed(1)} kN</div>
+                  <div className={`font-bold ${isGoverningBuckling ? 'text-orange-600' : 'text-green-600'}`}>
+                    {isGoverningBuckling ? '⚠ Buckling governs — Pcr < Pc' : '✓ Strength governs — Pcr > Pc'}
+                  </div>
+                </div>
+              )}
+              <div className="text-[9px] text-cyan-500">SF = {mr.safetyFactor >= 999 ? '∞' : mr.safetyFactor.toFixed(2)}</div>
+            </div>
+          );
+        })()}
+        </>
       )}
     </div>
   );
