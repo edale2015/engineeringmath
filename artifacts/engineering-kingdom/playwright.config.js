@@ -1,13 +1,16 @@
-// playwright.config.js — JavaScript config to avoid TS tsconfig scanning.
+// playwright.config.js — ESM config (package.json has "type":"module").
 // Tests run against the already-running Vite dev server.
-const { defineConfig, devices } = require('@playwright/test');
+import { defineConfig, devices } from '@playwright/test';
 
 const PORT = process.env.PORT ?? '23201';
 
-module.exports = defineConfig({
+export default defineConfig({
+  // Use the playwright-specific tsconfig that has no project-references.
+  // Without this, Playwright 1.62 scans tsconfig.json and crashes on the
+  // monorepo "references" array that points to ../../lib/api-client-react.
+  tsconfig: './tsconfig.playwright.json',
   testDir: './e2e',
-  // Max concurrency: one worker so tests don't interfere with each other's
-  // local state (localStorage tower design).
+  // One worker so tests don't interfere with each other's localStorage state.
   workers: 1,
   retries: 1,
   timeout: 30_000,
@@ -15,11 +18,9 @@ module.exports = defineConfig({
 
   use: {
     baseURL: `http://localhost:${PORT}`,
-    // Navigate to /engineering-kingdom because the artifact is path-mounted
     headless: true,
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
-    // Don't fail on console errors — we assert them explicitly in tests
     ignoreHTTPSErrors: true,
   },
 
@@ -31,5 +32,4 @@ module.exports = defineConfig({
   ],
 
   // Do NOT start a dev server — we rely on the running workflow.
-  // webServer: undefined,
 });
