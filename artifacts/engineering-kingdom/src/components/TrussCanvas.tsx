@@ -146,7 +146,6 @@ function utilizationColor(util: number | undefined, matColor: string): string {
 interface TrussCanvasProps {
   towerHook: UseTowerStateReturn;
   /** Called whenever the solver produces a new result (or null when the structure is empty/cleared). */
-
   onSolverResult?: (result: SolverResult | null) => void;
   /** Member id highlighted from MathTab formula click; renders a teal glow ring. */
   highlightedMathId?: string | null;
@@ -154,9 +153,11 @@ interface TrussCanvasProps {
   windForce?: number;
   /** Setter for the shared wind force (lifted to CandyTower). */
   setWindForce?: (v: number) => void;
+  /** Called when the user selects or deselects a member (lifted to CandyTower for FormulaDock). */
+  onMemberSelect?: (memberId: string | null) => void;
 }
 
-export default function TrussCanvas({ towerHook, onSolverResult, highlightedMathId, windForce: windForceProp, setWindForce: setWindForceProp }: TrussCanvasProps) {
+export default function TrussCanvas({ towerHook, onSolverResult, highlightedMathId, windForce: windForceProp, setWindForce: setWindForceProp, onMemberSelect }: TrussCanvasProps) {
   const { state, dispatch, undo, redo, canUndo, canRedo } = towerHook;
   const svgRef = useRef<SVGSVGElement>(null);
   const [mode, setMode] = useState<Mode>({ kind: 'idle' });
@@ -214,6 +215,15 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     if (briefTimerRef.current) clearTimeout(briefTimerRef.current);
     if (justPlacedTimerRef.current) clearTimeout(justPlacedTimerRef.current);
   }, []);
+
+  // Lift selected member id to CandyTower (for FormulaDock)
+  useEffect(() => {
+    if (mode.kind === 'selected') {
+      onMemberSelect?.(mode.memberId);
+    } else {
+      onMemberSelect?.(null);
+    }
+  }, [mode, onMemberSelect]);
 
   // Computed
   const cost = useMemo(() => totalCost(state), [state]);

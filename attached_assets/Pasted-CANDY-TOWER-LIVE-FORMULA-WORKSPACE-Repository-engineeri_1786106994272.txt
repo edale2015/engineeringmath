@@ -1,0 +1,689 @@
+CANDY TOWER LIVE FORMULA WORKSPACE
+
+Repository:
+
+engineeringmath
+
+Active branch:
+
+replit/candy-tower-vertical-slice
+
+Do not modify main.
+Do not modify another Engineering Kingdom project.
+Do not rebuild the existing structural solver, construction editor, animation system, dolls, replay, or optimizer.
+
+GOAL
+
+Add a prominent Live Formula Workspace directly beside or over the Candy Tower construction canvas.
+
+The formulas must remain visible while the child builds and tests the tower.
+
+Do not require the child to leave the Build tab and open the Math tab merely to see the mathematics.
+
+The learner must be able to display:
+
+- one formula at a time;
+- two or three pinned formulas simultaneously;
+- an expanded “Show All Formulas” view.
+
+Every formula must use the current tower, selected member, current loads, and current solver snapshot.
+
+No hard-coded example numbers.
+
+==================================================
+1. FORMULA DOCK ON THE BUILDING SCREEN
+==================================================
+
+Add a collapsible and movable Formula Dock beside the tower canvas.
+
+The dock must remain visible in:
+
+- Build
+- Test
+
+The Math tab should become the expanded version of the same formula system, not a separate calculation implementation.
+
+Controls:
+
+- Formula selector
+- Previous formula
+- Next formula
+- Pin Formula
+- Unpin Formula
+- Show One
+- Show Pinned
+- Show All
+- Minimize
+- Expand
+- Move dock
+- Reset dock position
+
+Allow up to three formula cards to remain pinned while building.
+
+Each formula card must display:
+
+1. formula name;
+2. symbolic equation;
+3. variable definitions;
+4. units;
+5. current numerical values;
+6. numerical substitution;
+7. calculated answer;
+8. plain-language explanation;
+9. independent-variable controls;
+10. dependent-variable results;
+11. immediate change in the answer;
+12. related member, node, dimension, load, or force arrow.
+
+==================================================
+2. VARIABLE COLOR SYSTEM
+==================================================
+
+Use consistent colors in the formula, sliders, dimensions, and tower drawing.
+
+Suggested mapping:
+
+- x or horizontal distance: blue
+- y or vertical distance: green
+- diagonal length c or L: purple
+- external force: red
+- member force: violet
+- area or candy layers: orange
+- stress: dark red
+- support reaction: teal
+- cost: gold
+
+When the child clicks a variable in a formula:
+
+- highlight its slider;
+- highlight the corresponding dimension, member, load, or arrow;
+- dim unrelated objects.
+
+When the child moves a slider:
+
+- pulse the matching symbol in the equation;
+- animate the corresponding structural change;
+- update the substitution and answer.
+
+==================================================
+3. TRUE INDEPENDENT AND DEPENDENT VARIABLES
+==================================================
+
+Every variable must be classified as:
+
+- DESIGN INPUT
+- LOAD INPUT
+- MATERIAL INPUT
+- SOLVER RESULT
+- DERIVED RESULT
+
+Only editable inputs receive sliders, selectors, or draggable controls.
+
+Do not give a dependent result an independent slider unless it is explicitly labeled as a temporary What-If mode and is converted into a real upstream design or load change.
+
+Examples:
+
+For:
+
+c = sqrt(x² + y²)
+
+Editable independent variables:
+
+- x
+- y
+
+Calculated dependent variables:
+
+- c
+- theta
+
+For:
+
+stress = F/A
+
+Editable independent variables:
+
+- external-load magnitude or load multiplier;
+- member area;
+- candy layers;
+- material.
+
+Calculated dependent variables:
+
+- member axial force F;
+- stress;
+- utilization;
+- safety factor.
+
+==================================================
+4. FORMULA CARD 1 — PYTHAGOREAN GEOMETRY
+==================================================
+
+Display:
+
+c² = x² + y²
+
+c = sqrt(x² + y²)
+
+theta = atan2(y, x)
+
+Independent controls:
+
+- horizontal member distance x;
+- vertical member distance y.
+
+The controls must move the selected brace endpoint on the actual snap grid.
+
+Moving x or y must update:
+
+- selected brace position;
+- brace length;
+- brace angle;
+- material amount;
+- member cost;
+- solver result;
+- force components.
+
+Display live substitution, for example:
+
+c = sqrt(3² + 4²)
+
+c = sqrt(9 + 16)
+
+c = sqrt(25)
+
+c = 5 blocks
+
+Visually show:
+
+- right triangle;
+- square on x;
+- square on y;
+- square on c;
+- unit blocks;
+- 9 + 16 = 25 animation for a 3-4-5 case.
+
+==================================================
+5. FORMULA CARD 2 — DIAGONAL FORCE COMPONENTS
+==================================================
+
+Display:
+
+Fx = Fd(x/c)
+
+Fy = Fd(y/c)
+
+or equivalently:
+
+Fx = Fd cos(theta)
+
+Fy = Fd sin(theta)
+
+Editable independent inputs:
+
+- relevant external-load magnitude;
+- load direction;
+- brace endpoint x;
+- brace endpoint y;
+- member area or layers where appropriate.
+
+Calculated results:
+
+- diagonal axial force Fd;
+- horizontal component Fx;
+- vertical component Fy;
+- tension or compression.
+
+Animate:
+
+- purple diagonal Fd arrow;
+- blue Fx arrow;
+- green Fy arrow;
+- component arrows moving into the equilibrium diagram.
+
+Changing brace geometry or external load must change the real solver result, not only the displayed arrows.
+
+==================================================
+6. FORMULA CARD 3 — FORCE EQUILIBRIUM
+==================================================
+
+Display:
+
+ΣFx = 0
+
+ΣFy = 0
+
+Editable independent inputs:
+
+- monkey force;
+- wolf force;
+- left wind;
+- right wind;
+- roof gust;
+- elephant count;
+- banana count;
+- target floor;
+- support type.
+
+Calculated results:
+
+- total horizontal load;
+- total vertical load;
+- support reactions;
+- equilibrium residual;
+- stable or unstable result.
+
+Show all current load arrows and reaction arrows.
+
+If the structure is unstable, show the remaining unbalanced force numerically and visually.
+
+==================================================
+7. FORMULA CARD 4 — MEMBER STRESS
+==================================================
+
+Display:
+
+sigma = F/A
+
+Editable independent inputs:
+
+- external-load magnitude;
+- member layer count;
+- member cross-sectional area;
+- candy material.
+
+Calculated results:
+
+- axial member force F;
+- stress sigma;
+- allowable stress;
+- utilization;
+- safety factor.
+
+Example live substitution:
+
+sigma = 120 N / 4 cm²
+
+sigma = 30 N/cm²
+
+When area increases:
+
+- member becomes visibly thicker;
+- stress decreases;
+- stress color changes;
+- safety factor updates;
+- cost increases.
+
+Show a live effect statement such as:
+
+“Adding one candy layer reduced stress by 18% but increased cost by 6 candy coins.”
+
+==================================================
+8. FORMULA CARD 5 — EULER BUCKLING
+==================================================
+
+Display the clearly labeled simplified educational equation:
+
+Pcr = π²EI / (Keff L)²
+
+Editable independent inputs:
+
+- material, which changes E;
+- member layers or cross-section, which changes I;
+- effective support condition, which changes Keff;
+- member endpoint position, which changes L.
+
+Calculated results:
+
+- critical buckling load Pcr;
+- actual compression force;
+- buckling safety factor;
+- safe, warning, or failed state.
+
+When L increases:
+
+- the selected member visibly lengthens;
+- buckling capacity decreases;
+- the card explains that length is squared in the denominator.
+
+When layers increase:
+
+- member becomes thicker;
+- I and Pcr increase;
+- cost also increases.
+
+==================================================
+9. FORMULA CARD 6 — OVERTURNING AND RESISTANCE
+==================================================
+
+Display:
+
+Moverturning = Σ(Fi × hi)
+
+Mresisting = W(b/2) + Mfoundation
+
+Stability ratio = Mresisting / Moverturning
+
+Editable independent inputs:
+
+- wind magnitude;
+- monkey push magnitude;
+- load application height;
+- tower height;
+- base width;
+- tower weight;
+- elephants;
+- bananas;
+- foundation layers;
+- foundation type.
+
+Calculated results:
+
+- overturning moment;
+- resisting moment;
+- stability ratio;
+- tipping status.
+
+Changing wind or height must visibly lengthen the moment arm.
+
+Changing base width must visibly widen the foundation and increase the resisting lever arm.
+
+==================================================
+10. FORMULA CARD 7 — COST
+==================================================
+
+Display:
+
+Cost =
+Σ(member length × layers × material price)
++ joints
++ floors
++ foundations
+
+Editable independent inputs:
+
+- member length through geometry;
+- layer count;
+- candy material;
+- number of members;
+- number of joints;
+- number of floors;
+- foundation type and layers.
+
+Calculated result:
+
+- current total cost;
+- cost by member;
+- cost by category;
+- change from previous design.
+
+Highlight expensive members in the tower.
+
+Show:
+
+“Moving this brace added 1.4 blocks of candy and increased cost by 7 coins.”
+
+==================================================
+11. FORMULA CARD 8 — SAFETY FACTOR
+==================================================
+
+Display:
+
+Safety Factor = Allowable / Demand
+
+For the complete tower, show the governing minimum of:
+
+- tension safety;
+- compression safety;
+- buckling safety;
+- displacement limit;
+- overturning safety;
+- support safety.
+
+Editable independent inputs come from the relevant upstream design and load variables.
+
+Calculated results:
+
+- governing safety factor;
+- governing member;
+- governing failure mode;
+- repair suggestion.
+
+Clicking the governing member must highlight it in the tower.
+
+==================================================
+12. LIVE CHANGE AND COMPARISON MODE
+==================================================
+
+Every formula card must display:
+
+- Before
+- After
+- Change
+- Percent change
+
+Example:
+
+Wind:
+
+Before: 40 N
+
+After: 50 N
+
+Overturning moment:
+
+Before: 240 N·m
+
+After: 300 N·m
+
+Change: +60 N·m
+
+Percent change: +25%
+
+Add:
+
+- Reset Variable
+- Undo Change
+- Freeze Other Variables
+- One Small Step
+- Animate Change
+
+“Freeze Other Variables” is especially important for showing partial-derivative ideas.
+
+==================================================
+13. FORMULA-CONTROL BINDING
+==================================================
+
+Create a reusable typed formula definition system rather than hard-coding separate UI logic into every card.
+
+Create interfaces similar to:
+
+FormulaDefinition
+
+- id
+- name
+- symbolicExpression
+- description
+- assumptions
+- independentVariables
+- dependentVariables
+- compute
+- formatSubstitution
+- relatedEntityIds
+- highlightTargets
+- learningLevels
+
+FormulaVariableDefinition
+
+- id
+- symbol
+- label
+- role
+- units
+- minimum
+- maximum
+- step
+- editable
+- source
+- getValue
+- setValue
+- color
+
+All computations must call existing geometry or solver functions.
+
+Do not duplicate structural calculations inside React display components.
+
+The Formula Dock must consume:
+
+- current TowerBuildState;
+- selected member;
+- current TowerLoad collection;
+- current SolverResult;
+- current cost result.
+
+==================================================
+14. LEARNING LEVELS
+==================================================
+
+Support three views.
+
+PICTURE PLAY
+
+- simple words;
+- large sliders;
+- animated arrows;
+- minimal symbols;
+- spoken or visual statement:
+  “A wider base helps the tower resist tipping.”
+
+BUILDER MATH
+
+- formula;
+- current numbers;
+- units;
+- simple worked substitution.
+
+ENGINEER MATH
+
+- full variables;
+- assumptions;
+- solver outputs;
+- vector components;
+- buckling;
+- sensitivity;
+- optimization implications.
+
+The same physical model must drive all three views.
+
+==================================================
+15. RESPONSIVE AND ACCESSIBLE DESIGN
+==================================================
+
+The Formula Dock must:
+
+- work on Chromebook;
+- work on tablet;
+- be movable so it does not hide the tower;
+- collapse on small screens;
+- have touch-sized controls;
+- support keyboard control;
+- have accessible labels;
+- respect reduced motion;
+- respect mute settings;
+- preserve formula selections and pinned cards after reload.
+
+==================================================
+16. TESTS
+==================================================
+
+Add unit tests proving:
+
+1. formula definitions use current tower state;
+2. Pythagorean values update when x changes;
+3. Pythagorean values update when y changes;
+4. force components update from current solver force;
+5. stress changes when area changes;
+6. buckling capacity changes when length changes;
+7. overturning changes when wind changes;
+8. resisting moment changes when base width changes;
+9. cost changes when member length changes;
+10. cost changes when layer count changes;
+11. safety factor identifies the governing result;
+12. dependent variables are not directly editable;
+13. pinned formulas persist;
+14. undo restores the prior structural state;
+15. changing a formula slider updates the actual tower;
+16. Formula Dock and Math tab use the same calculation source.
+
+Add real browser tests proving:
+
+- Formula Dock appears beside the tower in Build;
+- formula can be selected;
+- up to three formulas can be pinned;
+- sliders move or modify the actual structure;
+- equation substitution updates;
+- drawing highlights update;
+- force arrows update;
+- cost updates;
+- safety factor updates;
+- no console errors occur;
+- state persists after reload.
+
+==================================================
+17. ACCEPTANCE DEMONSTRATION
+==================================================
+
+Use a real Chromium browser to demonstrate:
+
+1. Build a tower.
+2. Select a diagonal.
+3. Open the Pythagorean formula.
+4. Change x with its slider.
+5. Show the endpoint moving.
+6. Show the squares and substitution updating.
+7. Pin the Pythagorean card.
+8. Open Force Components.
+9. Change the monkey or wind load.
+10. Show Fd, Fx, and Fy updating.
+11. Pin Force Components.
+12. Open Stress.
+13. Add a candy layer.
+14. Show area, stress, safety factor, and cost updating.
+15. Pin Stress so three formulas are visible together.
+16. Open Buckling.
+17. Increase member length.
+18. Show Pcr decreasing.
+19. Open Moments.
+20. Increase wind and height.
+21. Widen the base.
+22. Show overturning and resistance changing.
+23. Open Cost.
+24. Change material.
+25. Show price and total cost changing.
+26. Open Safety Factor.
+27. Highlight the governing member.
+28. Switch among Picture Play, Builder Math, and Engineer Math.
+29. Reload and verify pinned formulas persist.
+
+Provide:
+
+- screenshots;
+- complete browser recording or GIF;
+- exact test output;
+- TypeScript result;
+- production-build result;
+- changed-file list;
+- console-error report;
+- known limitations.
+
+Create checkpoint or commit:
+
+candy-tower-live-formula-workspace-complete
+
+Push to:
+
+replit/candy-tower-vertical-slice
+
+Do not merge to main.
+Do not modify another project.
+Stop and wait for owner approval.

@@ -19,6 +19,8 @@ interface ProjectShellProps {
   cost?: number;
   score?: number;
   dollPose?: DollPose;
+  /** Called whenever the active tab changes (lifted so parent can show/hide FormulaDock). */
+  onTabChange?: (tab: string) => void;
 }
 
 export default function ProjectShell({
@@ -34,6 +36,7 @@ export default function ProjectShell({
   cost,
   score,
   dollPose = 'idle',
+  onTabChange,
 }: ProjectShellProps) {
   const [state] = useAppState();
   const activeDoll = state.dolls[state.activeDollIndex];
@@ -113,7 +116,7 @@ export default function ProjectShell({
 
       {/* Tabs */}
       <div className="max-w-7xl mx-auto p-4">
-        <Tabs value={activeTab} onValueChange={setActiveTab}>
+        <Tabs value={activeTab} onValueChange={tab => { setActiveTab(tab); onTabChange?.(tab); }}>
           <TabsList className="grid grid-cols-3 lg:grid-cols-6 w-full mb-4">
             <TabsTrigger value="build" data-testid="tab-build">Build</TabsTrigger>
             <TabsTrigger value="test" data-testid="tab-test">Test</TabsTrigger>

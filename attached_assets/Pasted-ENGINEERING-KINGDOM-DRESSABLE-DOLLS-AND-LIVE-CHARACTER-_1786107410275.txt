@@ -1,0 +1,671 @@
+ENGINEERING KINGDOM
+DRESSABLE DOLLS AND LIVE CHARACTER ANIMATION SPRINT
+
+Repository:
+
+engineeringmath
+
+Active branch:
+
+replit/candy-tower-vertical-slice
+
+Do not modify main.
+Do not begin Beam Bridge or another Engineering Kingdom project.
+Do not rebuild the structural solver, construction editor, formulas, optimization, persistence, or existing load calculations.
+
+GOAL
+
+The current avatar and character presentation is not sufficient.
+
+Build:
+
+1. a true dressable doll creator with layered clothing and accessories;
+2. a reusable live-character animation engine;
+3. a Character Yard that lets the child place moving characters into the Candy Tower scene;
+4. solver-linked monkey, wolf, elephant, and cargo animations;
+5. a reusable architecture that future Engineering Kingdom projects can consume centrally.
+
+A static icon, emoji-only character, pose name, or instant teleport does not satisfy this task.
+
+==================================================
+PHASE 1: AUDIT CURRENT AVATAR AND ANIMATION CODE
+==================================================
+
+Before coding:
+
+1. Inspect:
+   - Doll Studio
+   - saved doll data
+   - active doll selection
+   - DollAvatar components
+   - Candy Tower actor components
+   - animation timers
+   - CSS transitions
+   - Test timeline
+   - reduced-motion and mute settings
+2. Run:
+   - unit tests
+   - browser tests
+   - TypeScript
+   - production build
+3. Record:
+   - which clothing categories actually render;
+   - which poses visibly change;
+   - which characters physically move;
+   - which animations alter solver loads;
+   - which controls are static, dead, or placeholders.
+4. List the files that must change.
+5. Do not begin implementation until the audit is complete.
+
+==================================================
+PHASE 2: REUSABLE AVATAR ENGINE
+==================================================
+
+Create a reusable avatar engine inside Engineering Kingdom.
+
+Use existing repository conventions, but create shared modules equivalent to:
+
+src/lib/avatar/
+  avatarTypes.ts
+  avatarCatalog.ts
+  avatarStore.ts
+  avatarLayerResolver.ts
+  avatarPoseController.ts
+  avatarRenderer.tsx
+
+The system must support at least six independently saved dolls.
+
+Create typed state equivalent to:
+
+AvatarState
+
+- id
+- name
+- skinTone
+- face
+- hairstyle
+- hairColor
+- hat
+- glasses
+- mustache
+- beard
+- shirt
+- jacket
+- pants
+- skirt
+- dress
+- shoes
+- gloves
+- tool
+- backpack
+- pet
+- primaryColor
+- secondaryColor
+- scale
+- activePose
+
+Clothing and cosmetics must never change structural physics.
+
+Use one shared avatar engine rather than duplicating doll-rendering code in Candy Tower.
+
+==================================================
+PHASE 3: TRUE MAGNIFIED DOLL STUDIO
+==================================================
+
+Replace any limited or static doll editor with a true magnified dress-up studio.
+
+Required layout:
+
+LEFT:
+- saved doll slots
+- active doll selector
+- new doll
+- duplicate doll
+- rename doll
+- delete doll
+
+CENTER:
+- large doll preview
+- magnification slider from 100% to 250%
+- rotate slightly left/right
+- reset view
+
+RIGHT:
+- wardrobe categories
+
+Required wardrobe categories:
+
+- hairstyles
+- hats and helmets
+- shirts
+- jackets
+- pants
+- skirts
+- dresses
+- shoes and boots
+- glasses and goggles
+- mustaches
+- goatees
+- full beards
+- gloves
+- tools
+- backpacks
+- pets
+
+Include visible color controls for:
+
+- skin
+- hair
+- shirt
+- pants
+- skirt
+- dress
+- shoes
+- accessories
+
+The child must be able to:
+
+- click an item to wear it;
+- drag an item onto the doll where feasible;
+- remove an item;
+- switch categories;
+- change colors;
+- save;
+- reload;
+- select the active doll.
+
+The clothing must visibly layer in the correct order.
+
+Required layer order:
+
+1. back hair
+2. backpack
+3. body
+4. pants or skirt
+5. shirt
+6. dress or jacket
+7. shoes
+8. front hair
+9. beard or mustache
+10. glasses
+11. hat
+12. tool
+13. foreground pet where appropriate
+
+A dress must visibly replace or cover the shirt/pants presentation correctly.
+
+A skirt must visibly differ from pants.
+
+Hats must visibly sit on top of the selected hairstyle.
+
+Glasses must visibly sit over the face.
+
+Mustaches and beards must visibly render separately.
+
+Do not use text labels alone as proof of dressing.
+
+==================================================
+PHASE 4: LIVE CHARACTER ANIMATION ENGINE
+==================================================
+
+Create a reusable animation engine.
+
+Use requestAnimationFrame or the existing animation scheduler rather than disconnected timers.
+
+Create typed concepts equivalent to:
+
+CharacterActor
+
+- id
+- actorType
+- avatarId
+- x
+- y
+- scale
+- facing
+- currentPose
+- movementState
+- path
+- speed
+- target
+- behavior
+- animationTime
+- activeLoadId
+- visible
+
+CharacterAnimation
+
+- id
+- actorId
+- duration
+- keyframes
+- loop
+- easing
+- cancellable
+- reducedMotionAlternative
+
+Support:
+
+- play
+- pause
+- resume
+- restart
+- cancel
+- speed control
+- reduced motion
+- route-unmount cleanup
+
+Characters must visibly interpolate through space. They must not instantly jump between positions.
+
+Required reusable movements:
+
+- idle
+- blink
+- wave
+- walk left
+- walk right
+- carry
+- place part
+- inspect
+- calculate
+- point
+- push
+- inhale
+- blow
+- stomp
+- climb
+- jump
+- stack cargo
+- celebrate
+- warn
+- surprised
+- shelter
+- balance
+- laugh
+- retreat
+
+==================================================
+PHASE 5: CHARACTER YARD ON THE CANDY TOWER SCREEN
+==================================================
+
+Add a Character Yard beside or below the Candy Tower scene.
+
+Available characters:
+
+- active engineer doll
+- giant monkey
+- wolf
+- elephant
+- doll’s selected pet
+- banana-cart character or cargo carrier
+- optional plush candy animal
+
+The learner must be able to drag a character from the Character Yard into the scene.
+
+After placement, allow:
+
+- select character;
+- drag to another position;
+- choose facing direction;
+- choose size;
+- choose a behavior;
+- select destination;
+- select target story or structural node;
+- Play;
+- Pause;
+- Resume;
+- Reset;
+- Remove Character.
+
+For physics actors, provide:
+
+- load magnitude;
+- load direction;
+- target floor or node;
+- duration;
+- load-ramp speed.
+
+For the engineer doll, movement is visual and instructional unless a later explicitly selected load mode is added.
+
+==================================================
+PHASE 6: ENGINEER DOLL INSIDE CANDY TOWER
+==================================================
+
+The active saved doll must appear at a useful scale beside the tower.
+
+The child must be able to reposition the doll.
+
+Required visible actions:
+
+BUILDING
+
+- doll walks to the Parts Yard;
+- picks up a candy member;
+- visibly carries it;
+- walks toward the placement point;
+- places the part;
+- steps back;
+- inspects the result.
+
+MATHEMATICS
+
+- doll walks toward the selected member;
+- points to dx;
+- points to dy;
+- traces the diagonal;
+- points to the live formula;
+- changes to calculating pose.
+
+TESTING
+
+- warning pose as utilization rises;
+- surprised pose when mechanism is detected;
+- celebrating pose after survival;
+- sheltering pose during lightning;
+- balancing pose during earthquake;
+- laughing pose after a harmless candy collapse;
+- pointing pose toward the first failed member.
+
+The saved outfit, hairstyle, accessories, facial hair, tool, backpack, and pet must remain visible during all poses.
+
+Magnification must remain adjustable from the Candy Tower screen.
+
+==================================================
+PHASE 7: LIVE MONKEY
+==================================================
+
+The monkey must be a real animated character, not a static icon.
+
+Required sequence:
+
+1. enters from outside the scene;
+2. walks toward the selected story;
+3. looks up at the tower;
+4. scratches its head;
+5. plants its feet;
+6. leans forward;
+7. places hands against the tower;
+8. begins pushing;
+9. pushes harder as force increases;
+10. force arrow grows;
+11. numeric force updates;
+12. tower solver updates;
+13. monkey reacts:
+    - shocked if tower survives;
+    - celebrates if the candy tower collapses.
+
+Allow the child to place the monkey and choose:
+
+- target story;
+- left or right side;
+- push magnitude;
+- duration;
+- push ramp.
+
+The monkey’s hands should visually remain near the selected story during pushing.
+
+==================================================
+PHASE 8: LIVE WOLF
+==================================================
+
+Required sequence:
+
+1. enters scene;
+2. walks to selected position;
+3. faces the tower;
+4. inhales;
+5. cheeks visibly puff;
+6. holds breath briefly;
+7. blows;
+8. animated gusts travel toward the tower;
+9. candy wrappers and leaves move;
+10. distributed wind arrows appear at tower floors;
+11. tower sways from solver displacement;
+12. wolf reacts to the result.
+
+Allow:
+
+- wolf position;
+- direction;
+- wind magnitude;
+- steady or gusting;
+- gust frequency;
+- duration.
+
+==================================================
+PHASE 9: LIVE ELEPHANTS AND BANANA CARGO
+==================================================
+
+ELEPHANTS
+
+- enter one at a time;
+- walk to the tower;
+- climb a candy ramp or use a visible child-friendly lift;
+- move onto selected floor or roof;
+- apply load when feet reach the floor;
+- visibly settle;
+- stomp optionally;
+- gently slide onto a candy cushion during failure.
+
+BANANA CARGO
+
+- carrier enters;
+- places one bundle;
+- bundle wobbles;
+- next bundle arrives;
+- pile grows visibly;
+- count and total weight update;
+- solver load updates for every bundle;
+- bananas tumble harmlessly during collapse.
+
+Characters and cargo must not teleport into place.
+
+==================================================
+PHASE 10: CHARACTER AND PHYSICS SYNCHRONIZATION
+==================================================
+
+For every load actor:
+
+- visual contact must correspond to load activation;
+- load ramp must match the visible effort;
+- force arrows must grow with the numeric force;
+- pause must freeze both animation and load progression;
+- reset must remove both animation and load;
+- route changes must cancel animations and remove listeners;
+- repeated Play must not create duplicate actors or loads.
+
+No decorative animation may be marked complete if it does not change the intended solver load.
+
+==================================================
+PHASE 11: SOUNDS AND SPEECH
+==================================================
+
+Add child-friendly sounds:
+
+- footsteps
+- clothing/item selection
+- candy-part pickup
+- candy snap
+- monkey effort
+- wolf inhale
+- wolf gust
+- elephant footsteps
+- banana placement
+- celebration
+- warning
+- candy crack
+- soft collapse
+
+Use browser speech only where appropriate for short optional doll messages.
+
+Provide:
+
+- mute;
+- volume;
+- speech on/off;
+- reduced-sound option.
+
+No audio file may be zero bytes.
+
+==================================================
+PHASE 12: CENTRAL REUSE CONTRACT
+==================================================
+
+The avatar and animation engines must be designed for future reuse by:
+
+- Beam Bridge
+- Suspension Bridge
+- Sailboat
+- Submarine
+- Airplane
+- Helicopter
+- Quadcopter
+- Rocket
+- Hydraulic Arm
+- Crane
+- all remaining Engineering Kingdom projects
+
+Project-specific code may define:
+
+- available actors;
+- available behaviors;
+- target rules;
+- physics load adapters;
+- story text.
+
+Project-specific modules must not copy the shared avatar renderer, wardrobe, movement scheduler, or pose controller.
+
+Document:
+
+docs/AVATAR_ENGINE.md
+docs/CHARACTER_ANIMATION_ENGINE.md
+docs/ADDING_A_CHARACTER.md
+docs/ADDING_WARDROBE_ITEMS.md
+docs/PROJECT_CHARACTER_ADAPTERS.md
+
+Do not extract into the separate Engineering Manager Platform repository. These are Engineering Kingdom runtime engines and belong in engineeringmath.
+
+==================================================
+PHASE 13: TESTS
+==================================================
+
+Add unit tests proving:
+
+1. six dolls can be saved independently;
+2. active doll persists;
+3. every wardrobe category changes visible avatar layers;
+4. dress and skirt render differently;
+5. hat layers above hair;
+6. glasses layer above face;
+7. mustache and beard are independent;
+8. colors persist;
+9. cosmetics do not alter solver results;
+10. magnification persists;
+11. animation interpolates position;
+12. pause freezes position;
+13. resume continues correctly;
+14. reset restores initial position;
+15. cancel cleans up requestAnimationFrame;
+16. route unmount cleans up animation;
+17. monkey load begins at visual contact;
+18. wolf gust corresponds to distributed wind;
+19. elephant load activates at floor arrival;
+20. banana load increments by bundle;
+21. repeated Play does not duplicate loads;
+22. reduced motion preserves physics;
+23. mute preserves physics;
+24. character placement persists where appropriate.
+
+Add browser tests proving:
+
+- Doll Studio opens;
+- six save slots work;
+- hats visibly appear;
+- dresses visibly appear;
+- shoes visibly appear;
+- glasses visibly appear;
+- hairstyles visibly change;
+- skirts visibly appear;
+- mustache visibly appears;
+- beard visibly appears;
+- active doll appears in Candy Tower;
+- doll walks across the scene;
+- doll carries and places a member;
+- monkey walks and pushes;
+- wolf walks, inhales, and blows;
+- elephants walk onto the structure;
+- bananas stack;
+- Play/Pause/Reset work;
+- no console errors occur.
+
+==================================================
+PHASE 14: ACCEPTANCE DEMONSTRATION
+==================================================
+
+Use a real Chromium browser and record:
+
+1. Open Doll Studio.
+2. Create Doll 1.
+3. Change hairstyle.
+4. Add hat.
+5. Add glasses.
+6. Add shirt and pants.
+7. Change to a dress.
+8. Change to a skirt outfit.
+9. Add shoes.
+10. Add mustache.
+11. Add beard.
+12. Add tool.
+13. Add backpack.
+14. Add pet.
+15. Magnify to 250%.
+16. Save.
+17. Create and save a second different doll.
+18. Select Doll 1 as active.
+19. Open Candy Tower.
+20. Verify Doll 1 and outfit appear.
+21. Drag the doll to another location.
+22. Make doll walk to Parts Yard.
+23. Make doll carry a beam.
+24. Make doll place the beam.
+25. Place monkey from Character Yard.
+26. Select target story.
+27. Play monkey push.
+28. Verify force and solver change.
+29. Place wolf.
+30. Play inhale and gust.
+31. Add elephants.
+32. Add banana cargo.
+33. Pause and resume.
+34. Reset.
+35. Run lightning and earthquake reactions.
+36. Trigger safe result.
+37. Trigger failure result.
+38. Verify contextual poses.
+39. Reload and verify dolls, wardrobe, size, and selected active doll persist.
+
+Provide:
+
+- complete browser recording or GIF;
+- screenshots of wardrobe categories;
+- screenshots of two saved dolls;
+- screenshots of live characters;
+- exact unit-test output;
+- exact browser-test output;
+- TypeScript result;
+- production-build result;
+- changed-file list;
+- console report;
+- known limitations.
+
+Create checkpoint or commit:
+
+engineering-kingdom-dolls-and-live-characters-complete
+
+Push to:
+
+replit/candy-tower-vertical-slice
+
+Do not merge to main.
+Do not modify another project’s gameplay.
+Stop and wait for owner approval.
