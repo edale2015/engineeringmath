@@ -1,0 +1,505 @@
+ENGINEERING KINGDOM
+CANDY TOWER RELEASE GATE, LIVE DEMONSTRATION, AND PULL REQUEST
+
+Repository:
+
+engineeringmath
+
+Current branch:
+
+replit/candy-tower-vertical-slice
+
+Candy Tower implementation work is now feature-complete.
+
+Do not add new gameplay features during this task unless they are necessary to repair a failed acceptance requirement.
+
+Do not modify Spring Shot, Beam Bridge, Suspension Bridge, Blimp, Doll Studio, or any other project.
+
+Do not merge to main.
+
+PURPOSE
+
+Independently verify the complete Candy Tower implementation in a real browser, repair any remaining acceptance failures, produce a reproducible evidence package, and prepare a pull request for owner review.
+
+The prior Task #58 was marked complete without formal validation, and Playwright browser testing was not executed because of a project-configuration conflict.
+
+Code inspection and Vitest unit tests are not sufficient substitutes for browser evidence.
+
+==================================================
+1. ESTABLISH THE RELEASE BASELINE
+==================================================
+
+Before changing code:
+
+1. Confirm the active branch is:
+
+   replit/candy-tower-vertical-slice
+
+2. Record:
+   - current commit
+   - current tag
+   - Git status
+   - changed files
+   - remote status
+
+3. Run:
+   - all current unit tests
+   - Candy Tower tests
+   - TypeScript checking
+   - production build
+   - lint or content checks if configured
+
+4. Record exact commands, exit codes, output summaries, and duration.
+
+5. Do not modify source files during this baseline step.
+
+==================================================
+2. FIX THE BROWSER-TEST HARNESS
+==================================================
+
+A browser-test incompatibility may not be waived.
+
+Repair or isolate the Playwright setup without changing gameplay.
+
+Acceptable approaches include:
+
+- a dedicated Playwright configuration;
+- browser tests written in JavaScript instead of TypeScript;
+- a separate browser-test tsconfig;
+- a browser-test package outside the monorepo project-reference graph;
+- the existing Replit browser testing subagent plus a reproducible scripted test.
+
+The browser test must:
+
+- launch real Chromium;
+- open the running application;
+- interact with Candy Tower controls;
+- capture console errors;
+- support screenshots;
+- exit nonzero when a required scenario fails.
+
+Do not report browser testing as passing merely because components render in code inspection.
+
+==================================================
+3. RUN THE COMPLETE LIVE CANDY TOWER DEMONSTRATION
+==================================================
+
+Use a real Chromium browser.
+
+Record the complete demonstration as a video, GIF, or continuous screenshot sequence.
+
+A. CONSTRUCTION
+
+1. Open Candy Tower.
+2. Reset to an empty workspace.
+3. Open the Parts Yard.
+4. Drag foundation supports into the workspace.
+5. Drag columns into place.
+6. Drag horizontal beams into place.
+7. Add floor platforms.
+8. Add marshmallow joints.
+9. Add diagonal braces.
+10. Construct a complete two-story tower.
+11. Demonstrate visible snapping.
+12. Demonstrate zoom and pan.
+13. Demonstrate mouse construction.
+14. Demonstrate the keyboard-accessible placement alternative.
+15. Verify touch controls through automated emulation or a touch-capable browser mode.
+
+B. MEMBER EDITING
+
+16. Select a member.
+17. Move its start endpoint.
+18. Move its end endpoint.
+19. Show live:
+    - dx
+    - dy
+    - length
+    - angle
+    - material
+    - layers
+    - area
+    - cost
+20. Duplicate the member.
+21. Change its material.
+22. Add and remove layers.
+23. Delete it.
+24. Show its dotted ghost.
+25. Restore it.
+26. Use Undo.
+27. Use Redo.
+28. Reload the page and prove the tower persists.
+
+C. BRACE GEOMETRY
+
+29. Create a valid 45-degree brace.
+30. Create a valid brace steeper than 45 degrees.
+31. Attempt a brace below 45 degrees in Builder Challenge mode.
+32. Verify the invalid brace is rejected with a child-friendly explanation.
+33. Attempt a brace above 80 degrees.
+34. Verify the invalid brace is rejected.
+35. Move a brace endpoint and show live geometry and cost changes.
+
+D. STRUCTURAL SOLVER
+
+36. Remove a critical diagonal brace.
+37. Verify that the tower becomes a mechanism or unstable structure.
+38. Restore the brace.
+39. Verify that the solver recovers.
+40. Select members and display:
+    - axial force
+    - tension or compression
+    - stress
+    - utilization
+    - member safety factor
+    - simplified Euler buckling limit
+41. Display support reactions.
+42. Display overturning and resisting moments.
+43. Confirm the Safety Factor badge comes from the current solver result.
+
+E. ALL NINE LOAD ACTORS
+
+Run each actor individually and verify that it creates a real numeric solver load:
+
+44. Giant Monkey Push
+45. Wolf Wind
+46. Elephant Load
+47. Banana Cargo
+48. Left Wind
+49. Right Wind
+50. Roof Gust
+51. Lightning in visual-only mode
+52. Lightning with educational damage enabled
+53. Earthquake through the Mw 9.0 educational scenario
+
+For every actor verify:
+
+- visible animation;
+- numeric force;
+- affected story or member;
+- solver result changes;
+- tower deformation changes;
+- safety factor or utilization changes;
+- active doll reaction;
+- Play;
+- Pause;
+- Resume;
+- Reset;
+- Remove Actor.
+
+F. COMBINED LOADS
+
+Demonstrate at least three combined-load scenarios:
+
+54. Monkey plus banana cargo
+55. Elephants plus earthquake
+56. Left wind plus right wind plus roof gust
+
+Show:
+
+- individual load vectors;
+- total horizontal resultant;
+- total vertical resultant;
+- current active actors;
+- combined solver result.
+
+G. ENGINEERING X-RAY
+
+57. Turn on Engineering X-Ray.
+58. Show Stress Vision.
+59. Show the utilization legend.
+60. Show tension and compression labels.
+61. Show external force arrows.
+62. Show support reactions.
+63. Show solver-derived load paths.
+64. Remove or move a structural member.
+65. Verify the displayed load path changes.
+
+H. PROGRESSIVE FAILURE
+
+66. Increase a load gradually.
+67. Show deformation increasing.
+68. Show members changing:
+    - green
+    - yellow
+    - orange
+    - red
+69. Show a hairline crack.
+70. Show the crack growing.
+71. Show the first member failing.
+72. Show the correct material-specific failure animation.
+73. Identify:
+    - failed member
+    - failure mode
+    - load at failure
+    - maximum safe load
+    - repair recommendation
+74. Show damaged equilibrium or collapse.
+
+I. ENGINEERING REPLAY
+
+75. Open Replay.
+76. Play.
+77. Pause.
+78. Step forward.
+79. Step backward.
+80. Scrub the timeline.
+81. Use slow motion.
+82. Click a member during replay.
+83. Show its historical:
+    - force
+    - stress
+    - utilization
+    - safety factor
+    - equation
+    - numerical substitution
+    - explanation
+
+J. DOLL AND STORY
+
+84. Verify the active saved doll is used.
+85. Verify the saved name and outfit.
+86. Use the magnification slider.
+87. Show contextual poses for:
+    - carrying a member
+    - placing a member
+    - calculating
+    - warning
+    - surprised
+    - celebrating
+    - monkey push
+    - wolf wind
+    - lightning
+    - earthquake
+    - collapse
+88. Verify clothing changes do not affect solver results.
+89. Verify the Candy Queen story and doll messages update appropriately.
+
+==================================================
+4. VERIFY ALL SIX TABS
+==================================================
+
+BUILD
+
+Verify:
+
+- true construction;
+- live geometry;
+- live cost;
+- doll;
+- mission;
+- undo and redo;
+- persistence.
+
+TEST
+
+Verify:
+
+- all nine actors;
+- combined loads;
+- timeline controls;
+- Stress Vision;
+- Load Path;
+- Find Failure;
+- Replay.
+
+MATH
+
+Verify current-design values for:
+
+- Pythagorean theorem;
+- brace angle;
+- force components;
+- equilibrium;
+- stress;
+- buckling;
+- reactions;
+- moments;
+- cost.
+
+Click equations and verify related members, nodes, dimensions, loads, and arrows are highlighted.
+
+WORKED EXAMPLE
+
+Verify all nine topics use the current tower:
+
+- diagonal length;
+- brace angle;
+- force components;
+- member stress;
+- buckling limit;
+- support reactions;
+- overturning moment;
+- member cost;
+- maximum safe wind load.
+
+Change the tower and prove the worked answer changes.
+
+CALCULUS
+
+Verify:
+
+- derivative with current brace geometry;
+- original and perturbed values;
+- derivative prediction;
+- actual result;
+- wind integral strips;
+- constant and changing wind;
+- partial derivative with respect to wind;
+- partial derivative with respect to height.
+
+OPTIMIZE
+
+Verify:
+
+- current design and computer design side by side;
+- changed, added, and removed members;
+- reasons for changes;
+- cost comparison;
+- safety comparison;
+- Apply;
+- Reject;
+- Copy as New Design;
+- Try to Beat It;
+- Cancel;
+- applying the computer design is undoable.
+
+==================================================
+5. ACCESSIBILITY AND SETTINGS
+==================================================
+
+Verify:
+
+- mute works;
+- reduced motion works;
+- all controls have accessible labels;
+- keyboard navigation works;
+- no rapid unsafe flashing;
+- touch-sized controls;
+- no child or animal is depicted as injured;
+- simplified model notices are visible.
+
+==================================================
+6. FAILURE CLASSIFICATION
+==================================================
+
+Create a final requirement table using exactly:
+
+PASS
+PARTIAL
+FAIL
+NOT_TESTED
+BLOCKED
+
+Do not classify a requirement as PASS without the required evidence.
+
+Any critical requirement marked PARTIAL, FAIL, or BLOCKED must be repaired and retested during this task.
+
+Any NOT_TESTED result must explain why it could not be tested and must not be hidden in the summary.
+
+==================================================
+7. EVIDENCE PACKAGE
+==================================================
+
+Create:
+
+docs/CANDY_TOWER_FINAL_ACCEPTANCE.md
+
+Include:
+
+- branch;
+- commit;
+- date;
+- test environment;
+- all requirement results;
+- exact commands;
+- exact exit codes;
+- screenshots;
+- recording or GIF location;
+- console-error report;
+- performance observations;
+- accessibility observations;
+- known limitations;
+- merge recommendation.
+
+Also save:
+
+artifacts/candy-tower-final/
+  build-tab.png
+  test-tab.png
+  math-tab.png
+  worked-example-tab.png
+  calculus-tab.png
+  optimize-tab.png
+  monkey-push.png
+  wolf-wind.png
+  elephants.png
+  banana-cargo.png
+  lightning.png
+  earthquake.png
+  stress-vision.png
+  load-path.png
+  progressive-failure.png
+  replay.png
+  doll-reaction.png
+  complete-demo recording or GIF
+
+Do not fabricate screenshots or recording artifacts.
+
+==================================================
+8. FINAL TESTS
+==================================================
+
+Run:
+
+- all unit tests;
+- real browser tests;
+- TypeScript;
+- production build;
+- console-error scan.
+
+Confirm:
+
+- no dead buttons;
+- no placeholder content;
+- no zero-byte assets;
+- no duplicated timers;
+- no animation leaks;
+- no persistence crash;
+- no regressions in other project routes.
+
+Do not modify another project to fix a Candy Tower issue.
+
+==================================================
+9. PREPARE THE PULL REQUEST
+==================================================
+
+If all critical requirements pass:
+
+1. Create a release-candidate tag:
+
+   candy-tower-v1.0-rc1
+
+2. Push:
+
+   replit/candy-tower-vertical-slice
+
+3. Open a pull request targeting:
+
+   main
+
+4. Pull request title:
+
+   Candy Tower Complete Vertical Slice v1.0
+
+5. Include the acceptance report and evidence links.
+
+Do not merge the pull request.
+
+Do not mark the release as final.
+
+Do not begin Beam Bridge.
+
+Stop and wait for owner review.
+
+If critical requirements do not pass, do not create the pull request. Report the remaining blockers instead.

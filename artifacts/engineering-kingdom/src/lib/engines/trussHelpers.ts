@@ -45,6 +45,28 @@ export function posEq(a: Vec2, b: Vec2, tol = 0.01): boolean {
   return Math.abs(a.x - b.x) < tol && Math.abs(a.y - b.y) < tol;
 }
 
+/**
+ * Returns the visually amplified model-space position of a node for deformation
+ * display. Physics values (node.pos, solver outputs) are NEVER mutated.
+ *
+ * @param modelPos  Undeformed model position (grid units = metres)
+ * @param disp      Nodal displacement from the solver (metres) — undefined if node
+ *                  has no solver result (new/ghost node, mechanism, etc.)
+ * @param ampFactor Visual amplification factor (dimensionless, display-only).
+ *                  Pass 0 to return the undeformed position.
+ * @returns Amplified display position (grid units = metres), safe to feed into
+ *          modelToSVG() for rendering.  The original modelPos object is not
+ *          modified.
+ */
+export function amplifiedModelPos(
+  modelPos: Vec2,
+  disp: Vec2 | undefined,
+  ampFactor: number,
+): Vec2 {
+  if (!disp || ampFactor <= 0) return modelPos;
+  return { x: modelPos.x + disp.x * ampFactor, y: modelPos.y + disp.y * ampFactor };
+}
+
 // ─── Physics helpers ─────────────────────────────────────────────────────────
 
 export function memberLengthM(nA: TowerNode, nB: TowerNode): number {

@@ -82,23 +82,38 @@ export function computeMonkeyLoads(
   state: TowerState,
   magnitude: number,
   targetStory: number,
+  direction: 1 | -1 = 1,
 ): LoadVector[] {
   if (magnitude === 0) return [];
   const targets = nodesAtStory(state, targetStory);
   if (targets.length === 0) return [];
-  // Apply to the leftmost target node so the monkey pushes from the left
-  const target = targets.reduce((a, b) => (a.pos.x <= b.pos.x ? a : b));
-  return [{ actorKind: 'monkey', nodeId: target.id, fx: magnitude, fy: 0 }];
+  // Push from left (dir=1) targets leftmost node; push from right (dir=-1) targets rightmost
+  const target = direction === 1
+    ? targets.reduce((a, b) => (a.pos.x <= b.pos.x ? a : b))
+    : targets.reduce((a, b) => (a.pos.x >= b.pos.x ? a : b));
+  return [{ actorKind: 'monkey', nodeId: target.id, fx: magnitude * direction, fy: 0 }];
 }
 
 /**
  * Wolf — inhales and exhales a gust distributed over tower height.
- * @param windSpeed  Sustained wind speed in m/s (typical: 10–40 m/s).
+ *
+ * @param windSpeed     Sustained wind speed in m/s (typical: 10–40 m/s).
+ * @param direction     +1 = left-to-right (positive fx), -1 = right-to-left.
+ * @param gustFraction  0 = steady; 0–1 reduces effective load (gusting average ≈ 0.7×).
+ *                      Educational model: a gusting wind averages less force than sustained.
  */
-export function computeWolfLoads(state: TowerState, windSpeed: number): LoadVector[] {
+export function computeWolfLoads(
+  state: TowerState,
+  windSpeed: number,
+  direction: 1 | -1 = 1,
+  gustFraction = 0,
+): LoadVector[] {
   // Simplified drag: F ≈ 0.5 × ρ × v² × A_tributary (ρ_air = 1.2 kg/m³, A_trib = 1 m²)
-  const totalForce = 0.5 * 1.2 * windSpeed * windSpeed;
-  if (totalForce < 0.001) return [];
+  const sustainedForce = 0.5 * 1.2 * windSpeed * windSpeed;
+  if (sustainedForce < 0.001) return [];
+  // Gusting reduces the effective (time-averaged) lateral load by up to 30 %
+  const gustReduction = gustFraction * 0.3;
+  const totalForce = sustainedForce * (1 - gustReduction) * direction;
   return heightProportionalLoads(state, totalForce, 'wolf');
 }
 
@@ -106,11 +121,15 @@ export function computeWolfLoads(state: TowerState, windSpeed: number): LoadVect
  * Elephants — walk onto the roof and apply a point gravity load.
  * @param count  Number of elephants (integer ≥ 1). Each weighs ~50 kN.
  */
-export function computeElephantLoads(state: TowerState, count: number): LoadVector[] {
-  const ELEPHANT_WEIGHT_N = 50_000; // 5 tonnes × g ≈ 49 kN, round to 50 kN
-  const targets = roofNodes(state);
+export function computeElephantLoads(
+  state: TowerState,
+  count: number,
+  weightN = 50_000, // 5 tonnes per elephant
+  targetY?: number, // model-space y of target floor (undefined = roof)
+): LoadVector[] {
+  const targets = targetY !== undefined ? nodesAtStory(state, targetY) : roofNodes(state);
   if (targets.length === 0) return [];
-  const forcePerNode = -(count * ELEPHANT_WEIGHT_N) / targets.length;
+  const forcePerNode = -(count * weightN) / targets.length;
   return targets.map(n => ({ actorKind: 'elephant' as LoadActorKind, nodeId: n.id, fx: 0, fy: forcePerNode }));
 }
 
@@ -118,9 +137,14 @@ export function computeElephantLoads(state: TowerState, count: number): LoadVect
  * Banana bundles — stacked onto the roof node one at a time.
  * @param count  Number of bundles (integer ≥ 1). Each weighs ~150 kg.
  */
-export function computeBananaLoads(state: TowerState, count: number): LoadVector[] {
-  const BUNDLE_WEIGHT_N = 1_500; // 150 kg × g ≈ 1.47 kN, round to 1.5 kN
-  const targets = roofNodes(state);
+export function computeBananaLoads(
+  state: TowerState,
+  count: number,
+  targetY?: number, // model-space y of target floor (undefined = roof)
+  bundleWeightN?: number, // per-bundle weight in N (default 1500 N = 150 kg)
+): LoadVector[] {
+  const BUNDLE_WEIGHT_N = bundleWeightN ?? 1_500; // 150 kg × g ≈ 1.47 kN, round to 1.5 kN
+  const targets = targetY !== undefined ? nodesAtStory(state, targetY) : roofNodes(state);
   if (targets.length === 0) return [];
   const forcePerNode = -(count * BUNDLE_WEIGHT_N) / targets.length;
   return targets.map(n => ({ actorKind: 'banana' as LoadActorKind, nodeId: n.id, fx: 0, fy: forcePerNode }));
@@ -137,10 +161,14 @@ export function computeWindLoads(
   magnitude: number,
 ): LoadVector[] {
   if (direction === 'wind-roof') {
+    // Roof Gust: horizontal force applied only at the topmost (roof) nodes.
+    // A positive magnitude with sign +1 pushes right; sign -1 pushes left.
+    // The third argument carries the direction sign (default +1 = rightward).
     const targets = roofNodes(state);
     if (targets.length === 0) return [];
-    const forcePerNode = -magnitude / targets.length; // downward
-    return targets.map(n => ({ actorKind: direction, nodeId: n.id, fx: 0, fy: forcePerNode }));
+    // Note: caller passes sign via the `magnitude` sign — positive = rightward.
+    const forcePerNode = magnitude / targets.length;
+    return targets.map(n => ({ actorKind: direction, nodeId: n.id, fx: forcePerNode, fy: 0 }));
   }
   const sign = direction === 'wind-right' ? 1 : -1;
   return heightProportionalLoads(state, magnitude * sign, direction);
@@ -164,10 +192,10 @@ export function computeEarthquakeLoads(
   state: TowerState,
   Mw: number,
   distanceKm: number,
-  soilType: 'hard' | 'medium' | 'soft',
+  soilType: 'hard' | 'medium' | 'soft' | 'very-soft',
   direction = 1,
 ): LoadVector[] {
-  const soilFactor = soilType === 'hard' ? 0.5 : soilType === 'medium' ? 1.0 : 2.0;
+  const soilFactor = soilType === 'hard' ? 0.5 : soilType === 'medium' ? 1.0 : soilType === 'soft' ? 2.0 : 3.5;
   const PGA_g = (0.5 * Math.pow(10, Mw - 5.5)) / Math.max(distanceKm, 5) * soilFactor;
   const PGA_ms2 = PGA_g * 9.81;
   const FLOOR_MASS_KG = 2_000; // educational default per node
@@ -194,16 +222,48 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
 
   switch (actor.kind) {
     case 'monkey':
-      return computeMonkeyLoads(state, actor.magnitude, actor.targetStory);
+      return computeMonkeyLoads(
+        state, actor.magnitude, actor.targetStory,
+        (actor.params?.direction ?? 1) as 1 | -1,
+      );
 
-    case 'wolf':
-      return computeWolfLoads(state, actor.magnitude);
+    case 'wolf': {
+      const wolfDir = (actor.params?.direction ?? 1) as 1 | -1;
+      const gustFrac = Math.max(0, Math.min(1, actor.params?.gusting ?? 0));
+      return computeWolfLoads(state, actor.magnitude, wolfDir, gustFrac);
+    }
 
-    case 'elephant':
-      return computeElephantLoads(state, Math.max(1, Math.round(actor.magnitude)));
+    case 'elephant': {
+      // params.customWeightKN: when set, overrides the mass preset entirely.
+      const customKN = actor.params?.customWeightKN as number | undefined;
+      let weightN: number;
+      if (customKN !== undefined && customKN > 0) {
+        weightN = customKN * 1_000;
+      } else {
+        const massPreset = actor.params?.massPreset ?? 1; // 0=small(25kN), 1=medium(50kN), 2=large(100kN)
+        const presetWeights = [25_000, 50_000, 100_000];
+        weightN = presetWeights[Math.max(0, Math.min(2, Math.round(massPreset)))] ?? 50_000;
+      }
+      // Normalize sentinel: floor < 0 (e.g. -1 = "Roof") means use roof nodes
+      const rawElephantFloor = actor.params?.floor;
+      const targetY = (rawElephantFloor !== undefined && rawElephantFloor >= 0) ? rawElephantFloor : undefined;
+      // Guard: zero scaled magnitude → no load applied (prevents full-load at ramp=0 or post-duration)
+      const elephantCount = Math.round(actor.magnitude);
+      if (elephantCount < 1) return [];
+      return computeElephantLoads(state, elephantCount, weightN, targetY);
+    }
 
-    case 'banana':
-      return computeBananaLoads(state, Math.max(1, Math.round(actor.magnitude)));
+    case 'banana': {
+      // Normalize sentinel: floor < 0 (e.g. -1 = "Roof") means use roof nodes
+      const rawFloor = actor.params?.floor;
+      const targetY = (rawFloor !== undefined && rawFloor >= 0) ? rawFloor : undefined;
+      // params.bundleWeightN: custom per-bundle weight in N (overrides 1500 N default).
+      const bundleWeightN = (actor.params?.bundleWeightN as number | undefined) ?? undefined;
+      // Guard: zero scaled magnitude → no load applied (prevents full-load at ramp=0 or post-duration)
+      const bananaCount = Math.round(actor.magnitude);
+      if (bananaCount < 1) return [];
+      return computeBananaLoads(state, bananaCount, targetY, bundleWeightN);
+    }
 
     case 'wind-left':
       return computeWindLoads(state, 'wind-left', actor.magnitude);
@@ -211,8 +271,11 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
     case 'wind-right':
       return computeWindLoads(state, 'wind-right', actor.magnitude);
 
-    case 'wind-roof':
-      return computeWindLoads(state, 'wind-roof', actor.magnitude);
+    case 'wind-roof': {
+      // Direction: +1 = rightward, -1 = leftward (stored in params.direction)
+      const roofDir = (actor.params?.direction ?? 1) as 1 | -1;
+      return computeWindLoads(state, 'wind-roof', actor.magnitude * roofDir);
+    }
 
     case 'lightning':
       // Lightning modifies capacity, not forces — handled separately in applyLoadActors.
@@ -220,8 +283,9 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
 
     case 'earthquake': {
       const soilIndex = Math.round(actor.params?.soilType ?? 1);
-      const soil = (['hard', 'medium', 'soft'] as const)[Math.max(0, Math.min(2, soilIndex))];
-      const dir = actor.params?.direction ?? 1;
+      const soilOptions = ['hard', 'medium', 'soft', 'very-soft'] as const;
+      const soil = soilOptions[Math.max(0, Math.min(3, soilIndex))];
+      const dir = (actor.params?.direction ?? 1) as 1 | -1;
       return computeEarthquakeLoads(
         state, actor.magnitude,
         actor.params?.distanceKm ?? 20,
@@ -232,6 +296,105 @@ export function computeActorLoads(state: TowerState, actor: LoadActorState): Loa
     default:
       return [];
   }
+}
+
+// ─── Dynamic actor scaling ────────────────────────────────────────────────────
+
+/**
+ * Build a scaled actor list for the solver.
+ *
+ * For most actors: magnitude → actor.magnitude * ramp.
+ *
+ * For actors with time-varying modulation:
+ *   • wind-roof (pulsed=1): sinusoidal oscillation at params.gustFreq Hz.
+ *   • wolf (gusting=1):     half-rectified oscillation at params.gustFreq Hz,
+ *                            so the force never fully drops to zero.
+ *   • lightning (randomTarget=1): targetMemberIndex cycles through members
+ *                            at ~0.5 Hz using simTime, within [0, activeMemberCount).
+ *
+ * This is the single source of truth for scaled actor magnitudes; call it in
+ * the solver loop and everywhere live loads are displayed.
+ *
+ * @param actors           Raw actor list (unscaled magnitudes, user-set).
+ * @param ramp             Current simulation ramp [0, 1].
+ * @param simTime          Elapsed simulation time in seconds.
+ * @param activeMemberCount  Number of active non-ghost members (for lightning targeting).
+ */
+/**
+ * Additional per-actor params respected by buildScaledActors (all optional):
+ *   params.rampRate      — [0.5–3] speed multiplier: actor reaches full force at ramp=1/rampRate.
+ *                          Default 1 (normal). Fast=2 means full force at 50% sim.
+ *   params.durationFrac  — [0.1–1] temporal envelope: ramp is normalized to [0,1] within
+ *                          this window, so all configured items/forces complete their arrival
+ *                          by ramp=durationFrac, then cut to zero after. Default 1.
+ *                          Exception: lightning damage persists beyond duration (see persistDamage).
+ *   params.pulsed        — (wind-roof) 0=steady, 1=sinusoidal oscillation at gustFreq Hz.
+ *   params.gustFreq      — (wind-roof pulsed / wolf gusting) oscillation Hz.
+ *   params.gusting       — (wolf) 0=steady, 1=half-rectified gust at gustFreq Hz.
+ *   params.randomTarget  — (lightning) 0=fixed target, 1=cycle members at 0.5*intensity Hz.
+ *   params.intensity     — (lightning) 1–5; amplifies effective damage fraction.
+ */
+export function buildScaledActors(
+  actors: LoadActorState[],
+  ramp: number,
+  simTime: number,
+  activeMemberCount = 0,
+): LoadActorState[] {
+  return actors.map(a => {
+    // ── Per-actor temporal controls ─────────────────────────────────────────
+    // rampRate: how fast this actor's force builds — higher = faster.
+    const rampRate = Math.max(0.1, (a.params?.rampRate as number | undefined) ?? 1);
+    // durationFrac: temporal envelope — ramp is normalized to [0,1] within this window
+    // so all configured items/forces complete their arrival by ramp=durationFrac,
+    // then cut to zero after. This prevents a short duration from leaving counts
+    // half-arrived (e.g. durationFrac=0.5 with 6 elephants: all 6 arrive by mid-sim).
+    const durationFrac = Math.max(0.01, Math.min(1, (a.params?.durationFrac as number | undefined) ?? 1));
+    // Normalize ramp to [0,1] within the duration window:
+    const normalizedRamp = durationFrac < 1 ? Math.min(1, ramp / durationFrac) : ramp;
+    // Per-actor effective ramp: builds within window at rampRate, then cuts to zero.
+    const actorRamp = ramp <= durationFrac ? Math.min(1, normalizedRamp * rampRate) : 0;
+    const baseMag = a.magnitude * actorRamp;
+
+    // Pulsed roof gust — full sinusoidal oscillation between 0 and magnitude.
+    if (a.kind === 'wind-roof' && a.params?.pulsed === 1) {
+      const hz = (a.params?.gustFreq as number | undefined) ?? 1.5;
+      const pulse = Math.abs(Math.sin(simTime * hz * Math.PI));
+      return { ...a, magnitude: baseMag * pulse };
+    }
+
+    // Gusting wolf — half-rectified envelope (never drops below 50% magnitude).
+    if (a.kind === 'wolf' && a.params?.gusting === 1) {
+      const hz = (a.params?.gustFreq as number | undefined) ?? 1.0;
+      const pulse = 0.5 + 0.5 * Math.abs(Math.sin(simTime * hz * Math.PI));
+      return { ...a, magnitude: baseMag * pulse };
+    }
+
+    // Lightning — random target cycling + intensity amplification.
+    // After durationFrac expires (actorRamp=0, baseMag=0), damage already applied to
+    // the structure persists: we flag params.persistDamage=1 so applyLoadActors can
+    // continue reducing the struck member's capacity even with zero force magnitude.
+    if (a.kind === 'lightning') {
+      const intensity = Math.max(1, Math.min(5, (a.params?.intensity as number | undefined) ?? 1));
+      // intensity amplifies damageFraction (more intense storm → more structural damage per strike)
+      const baseDamage = a.params?.damageFraction ?? 0.5;
+      const effectiveDamage = Math.min(0.95, baseDamage * Math.sqrt(intensity));
+      // Capture last-known target before it expires (for persistDamage after cutoff)
+      const persistDamage = ramp > durationFrac && !a.params?.visualOnly ? 1 : 0;
+      const newParams = { ...a.params, damageFraction: effectiveDamage, persistDamage };
+
+      if (a.params?.randomTarget === 1 && activeMemberCount > 0) {
+        const cycleHz = 0.5 * intensity;
+        // While active: cycle normally. After cutoff: freeze at last index (damage persists).
+        const idx = ramp <= durationFrac
+          ? Math.floor(simTime * cycleHz) % activeMemberCount
+          : Math.floor(((durationFrac / (1 / (cycleHz || 1))) * cycleHz)) % activeMemberCount;
+        return { ...a, magnitude: baseMag, params: { ...newParams, targetMemberIndex: idx } };
+      }
+      return { ...a, magnitude: baseMag, params: newParams };
+    }
+
+    return { ...a, magnitude: baseMag };
+  });
 }
 
 // ─── State mutation ───────────────────────────────────────────────────────────
@@ -271,8 +434,13 @@ export function applyLoadActors(base: TowerState, actors: LoadActorState[]): Tow
   };
 
   // ── Step 3: lightning damage ──────────────────────────────────────────────
-  const lightning = actors.find(a => a.kind === 'lightning' && a.active && a.magnitude > 0);
-  if (lightning) {
+  // Applied when: magnitude > 0 (active strike) OR persistDamage=1 (duration elapsed but
+  // damage remains — the structure stays weakened after the storm passes).
+  // Skip when visualOnly flag is set (educational display-only mode).
+  const lightning = actors.find(
+    a => a.kind === 'lightning' && a.active && (a.magnitude > 0 || a.params?.persistDamage === 1)
+  );
+  if (lightning && !lightning.params?.visualOnly) {
     const damageFraction = Math.max(0, Math.min(1, lightning.params?.damageFraction ?? 0.5));
     const targetIdx = Math.floor(lightning.params?.targetMemberIndex ?? 0);
     const activeMembers = state.members.filter(m => m.active && !m.isGhost);

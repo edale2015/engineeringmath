@@ -10,5 +10,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["tests/**/*"]
+  "include": ["e2e/**/*", "tests/**/*"]
 }

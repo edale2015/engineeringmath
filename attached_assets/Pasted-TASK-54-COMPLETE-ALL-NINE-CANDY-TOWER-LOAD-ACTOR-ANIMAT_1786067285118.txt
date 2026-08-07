@@ -1,0 +1,411 @@
+TASK #54
+COMPLETE ALL NINE CANDY TOWER LOAD-ACTOR ANIMATIONS AND CONTROLS
+
+Repository:
+
+engineeringmath
+
+Active branch:
+
+replit/candy-tower-vertical-slice
+
+Continue from the completed read-only audit:
+
+CANDY_TOWER_AUDIT.md
+
+Baseline:
+
+393 / 393 tests passing
+
+Do not modify main.
+Do not modify another Engineering Kingdom project.
+Do not begin Task #55.
+Do not refactor the structural solver, construction editor, mathematics tabs, optimizer, or doll system except where a minimal interface is required for these load actors.
+
+Primary files expected for this task:
+
+- TestTab.tsx
+- loadActors.ts
+- index.css
+
+List any additional files before changing them and explain why they are required.
+
+GOAL
+
+Complete all nine Candy Tower external-load actors as visible child-friendly animations that create real numeric loads consumed by the existing Candy Tower solver.
+
+No actor may be decorative only.
+
+Every actor must:
+
+1. have visible animation;
+2. have adjustable numeric controls;
+3. create or update a real TowerLoad;
+4. send that load to the current solver;
+5. update deformation, safety factor, member utilization, force arrows, and Math/Test values;
+6. support play, pause, reset, and removal;
+7. clean up timers and animation frames when stopped or when the tab unmounts;
+8. respect mute and reduced-motion settings.
+
+==================================================
+1. GIANT MONKEY PUSH
+==================================================
+
+Controls:
+
+- target story
+- push direction: left or right
+- force magnitude
+- duration
+- force ramp rate
+
+Animation sequence:
+
+1. monkey enters the scene;
+2. walks toward the selected story;
+3. looks at the tower;
+4. scratches its head;
+5. plants its feet;
+6. leans against the structure;
+7. begins pushing;
+8. pushes harder as the numeric force ramps up;
+9. horizontal force arrow grows;
+10. live force value is displayed;
+11. tower deformation and solver results update;
+12. monkey looks surprised if the tower survives;
+13. monkey celebrates harmlessly if the candy tower collapses.
+
+The monkey force must be represented as a real horizontal TowerLoad applied at the selected story or node.
+
+==================================================
+2. WOLF WIND
+==================================================
+
+Controls:
+
+- wind direction
+- total wind magnitude
+- steady or gusting
+- gust frequency
+- duration
+
+Animation sequence:
+
+1. wolf enters;
+2. takes position;
+3. inhales;
+4. cheeks visibly puff;
+5. gust begins;
+6. leaves and candy wrappers move;
+7. wind arrows appear at affected stories;
+8. arrows vary with gust magnitude;
+9. a resultant wind arrow is shown;
+10. tower sways according to solver results;
+11. wolf reacts to survival or failure.
+
+Distribute the wind numerically across the tower stories rather than applying only a decorative arrow.
+
+==================================================
+3. ELEPHANT LOAD
+==================================================
+
+Controls:
+
+- number of elephants, zero through at least six
+- selected floor or roof
+- elephant load preset
+- optional custom educational load
+
+Animation sequence:
+
+1. elephants enter one at a time;
+2. walk visibly toward the tower;
+3. step onto the selected floor or roof;
+4. each step adds its numeric vertical point load;
+5. cumulative elephant load is displayed;
+6. the tower visibly responds after each elephant;
+7. during failure, elephants slide harmlessly onto soft candy cushions.
+
+Do not teleport all elephants into place at once.
+
+==================================================
+4. BANANA CARGO
+==================================================
+
+Controls:
+
+- bundle count
+- bundle weight
+- selected floor or roof
+- automatic stacking speed
+
+Animation sequence:
+
+1. banana bundle arrives;
+2. bundle is placed visibly;
+3. bundle wobbles and settles;
+4. the next bundle stacks above or beside it;
+5. bundle count updates;
+6. total banana weight updates;
+7. numeric vertical load updates in the solver;
+8. bananas tumble harmlessly during failure.
+
+Changing bundle count must immediately change the solver load and displayed calculations.
+
+==================================================
+5. LEFT WIND
+==================================================
+
+Provide a separate left-to-right wind control and visual.
+
+Requirements:
+
+- independent magnitude;
+- independent active toggle;
+- story-distributed numeric forces;
+- separate arrows;
+- solver integration;
+- visible contribution to the resultant load.
+
+==================================================
+6. RIGHT WIND
+==================================================
+
+Provide a separate right-to-left wind control and visual.
+
+Requirements:
+
+- independent magnitude;
+- independent active toggle;
+- story-distributed numeric forces;
+- separate arrows;
+- solver integration;
+- visible contribution to the resultant load.
+
+==================================================
+7. ROOF GUST
+==================================================
+
+Provide a separate roof-gust load.
+
+Controls:
+
+- magnitude
+- direction
+- steady or pulsed
+- duration
+
+Requirements:
+
+- apply at the roof node or roof story;
+- show a distinct arrow;
+- combine numerically with left wind, right wind, monkey, and wolf;
+- display the total resultant horizontal load.
+
+==================================================
+8. LIGHTNING
+==================================================
+
+Controls:
+
+- strike member selection or random eligible member
+- storm intensity
+- educational damage factor
+- damage enabled or visual-only mode
+
+Animation sequence:
+
+1. clouds gather;
+2. scene darkens slightly;
+3. lightning flash occurs;
+4. visible strike path reaches a specific member;
+5. struck member flashes or glows;
+6. struck member is identified by name or ID;
+7. active doll uses the sheltering-lightning reaction where already supported;
+8. damage-enabled mode numerically lowers the selected member’s allowable strength;
+9. solver reruns;
+10. changed strength, safety factor, and utilization are displayed.
+
+Label lightning damage as a simplified educational model.
+
+Visual-only mode must not alter physics.
+
+==================================================
+9. EARTHQUAKE
+==================================================
+
+Controls:
+
+- moment magnitude through Mw 9.0
+- distance from epicenter
+- ground type
+- duration
+- shaking direction
+
+Animation sequence:
+
+1. ground begins shaking;
+2. foundations move visibly;
+3. floor motion increases;
+4. force arrows appear at floors;
+5. solver loads and utilization update;
+6. active doll uses the balancing-earthquake reaction where already supported;
+7. shaking ends and the structure settles, remains damaged, or collapses.
+
+Use a clearly labeled simplified educational equivalent lateral-load model.
+
+Keep magnitude, distance, ground type, and duration separate.
+
+Do not claim that this is a building-code or professional seismic calculation.
+
+==================================================
+10. COMBINED LOADS
+==================================================
+
+Allow multiple actors to operate simultaneously where physically meaningful.
+
+Examples:
+
+- monkey plus roof bananas;
+- wolf plus left wind;
+- elephants plus earthquake;
+- left wind plus right wind plus roof gust;
+- lightning-damaged member plus elephant load.
+
+Display:
+
+- every individual load vector;
+- magnitude and direction;
+- total horizontal resultant;
+- total vertical resultant;
+- currently active actors.
+
+The combined result must be calculated from the numeric TowerLoad collection, not from visual positions.
+
+==================================================
+11. TEST-TAB CONTROLS
+==================================================
+
+Provide clear controls for:
+
+- actor selection
+- target floor or node
+- magnitude
+- direction
+- duration
+- Play
+- Pause
+- Resume
+- Reset
+- Remove Actor
+- Remove All Loads
+
+Do not leave dead buttons.
+
+Prevent duplicate timers or duplicate loads when Play is clicked repeatedly.
+
+Changing actors or navigating away must correctly dispose of active animation loops and listeners.
+
+==================================================
+12. ACCESSIBILITY AND CHILD SAFETY
+==================================================
+
+All controls must:
+
+- have readable labels;
+- support keyboard use;
+- have sufficient hit areas for touch;
+- expose accessible names;
+- avoid rapid flashing that violates accessibility limits;
+- respect reduced-motion settings;
+- respect mute settings.
+
+Use child-safe outcomes only.
+
+No animal or doll may be shown injured.
+
+==================================================
+13. REQUIRED TESTS
+==================================================
+
+Add or update unit tests proving:
+
+1. monkey creates the correct horizontal TowerLoad;
+2. monkey target story changes the applied node or story;
+3. wolf distributes load across stories;
+4. elephant count changes total vertical load;
+5. elephant floor selection changes load location;
+6. banana bundle count changes total load;
+7. left and right winds retain independent values;
+8. opposing winds combine with correct signs;
+9. roof gust combines correctly;
+10. lightning visual-only mode does not alter strength;
+11. lightning damage mode alters only the struck member’s strength;
+12. earthquake settings change the equivalent lateral load;
+13. multiple active actors produce the correct resultant;
+14. pause freezes animation progression without corrupting solver state;
+15. reset removes actor loads;
+16. repeated Play does not create duplicate loads or timers;
+17. unmount cleans up timers and animation frames;
+18. reduced-motion mode preserves calculations while reducing nonessential motion;
+19. mute changes audio behavior without changing physics.
+
+Add browser tests proving:
+
+- all nine actors can be selected;
+- every actor visibly animates;
+- numeric force values appear;
+- solver results change;
+- combined loads work;
+- pause and reset work;
+- no console errors occur.
+
+==================================================
+14. VERIFICATION
+==================================================
+
+After implementation, run:
+
+- all unit tests;
+- all browser tests;
+- TypeScript check;
+- production build.
+
+Verify the existing 393 tests still pass in addition to all new tests.
+
+Use real Chromium to demonstrate:
+
+1. monkey push;
+2. wolf wind;
+3. elephant loading;
+4. banana stacking;
+5. left wind;
+6. right wind;
+7. roof gust;
+8. lightning visual-only mode;
+9. lightning damage mode;
+10. Mw 9.0 educational earthquake;
+11. at least two combined-load scenarios;
+12. Play, Pause, Resume, Reset, and Remove All.
+
+Provide:
+
+- exact commands;
+- exact test output;
+- production-build output;
+- screenshots or browser recording;
+- console-error result;
+- complete changed-file list;
+- known limitations.
+
+Create commit or checkpoint:
+
+candy-tower-load-actors-complete
+
+Push to:
+
+replit/candy-tower-vertical-slice
+
+Do not merge to main.
+
+Stop after Task #54 and request owner approval before Task #55 begins.

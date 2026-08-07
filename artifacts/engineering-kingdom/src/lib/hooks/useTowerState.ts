@@ -7,9 +7,31 @@
  * Pass `storageKey` to enable automatic localStorage persistence.
  */
 import { useState, useCallback } from 'react';
-import { TowerState, createDefaultTowerState } from '../engines/towerModel';
+import { TowerState, createDefaultTowerState, DEFAULT_MATERIALS } from '../engines/towerModel';
 
 const MAX_HISTORY = 100;
+
+/**
+ * Sanitize a raw-parsed TowerState so every field that must be an array IS an
+ * array, even when the stored JSON was written by an older version of the app
+ * or by an external tool (e.g. the browser console in a test).  This prevents
+ * `state.materials.find is not a function` crashes on page reload.
+ */
+function sanitize(raw: TowerState, fallback: TowerState): TowerState {
+  return {
+    ...raw,
+    nodes:     Array.isArray(raw.nodes)     ? raw.nodes     : [],
+    members:   Array.isArray(raw.members)   ? raw.members   : [],
+    supports:  Array.isArray(raw.supports)  ? raw.supports  : [],
+    loads:     Array.isArray(raw.loads)     ? raw.loads     : [],
+    // materials must be a non-empty array so getMat() always finds a fallback
+    materials: Array.isArray(raw.materials) && raw.materials.length > 0
+      ? raw.materials
+      : (Array.isArray(fallback.materials) && fallback.materials.length > 0
+          ? fallback.materials
+          : DEFAULT_MATERIALS),
+  };
+}
 
 export interface TowerStateSnapshot {
   state: TowerState;
@@ -41,7 +63,7 @@ export interface UseTowerStateReturn {
 function loadFromStorage(key: string, fallback: TowerState): TowerState {
   try {
     const raw = localStorage.getItem(key);
-    if (raw) return JSON.parse(raw) as TowerState;
+    if (raw) return sanitize(JSON.parse(raw) as TowerState, fallback);
   } catch {
     // ignore
   }

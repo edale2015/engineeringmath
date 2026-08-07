@@ -27,7 +27,7 @@ function makeMockHook(initialState: TowerState = createDefaultTowerState()): Use
     redo: vi.fn(),
     canUndo: false,
     canRedo: false,
-    save: () => state,
+    save: () => ({ state, timestamp: 0, label: 'mock' }),
     restore: vi.fn(),
     reset: vi.fn(),
     historyLength: 0,

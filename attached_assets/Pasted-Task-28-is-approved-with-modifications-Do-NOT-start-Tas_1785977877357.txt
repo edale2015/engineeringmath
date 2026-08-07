@@ -1,0 +1,128 @@
+Task #28 is approved with modifications.
+
+Do NOT start Task #28 until the following three dependencies are complete, tested, committed, and browser verified:
+
+1. Progressive deformation, Stress Vision, and failure animation
+2. Pythagorean, vector, and force-path math animations
+3. Active doll integration with all required poses
+
+Task #28 remains BLOCKED until those tasks pass.
+
+Additional required acceptance criteria:
+
+1. SINGLE SOURCE OF TRUTH
+
+Math, Worked Example, Calculus, Optimize, Test, and Build must all use the SAME solver snapshot.
+
+No tab may calculate its own values independently.
+
+2. NO PLACEHOLDERS
+
+No hard-coded examples.
+No fixed equations.
+No generic numbers.
+Every equation must use the CURRENT tower.
+
+3. BUILD TAB
+
+The Build tab must contain:
+
+- parts yard
+- snap grid
+- drag-and-drop
+- node editing
+- member inspector
+- undo
+- redo
+- save
+- reload
+- active doll
+- mission introduction
+
+4. MATH TAB
+
+Clicking an equation must highlight:
+
+- members
+- nodes
+- loads
+- force arrows
+
+using the CURRENT tower.
+
+5. WORKED EXAMPLE TAB
+
+Every worked problem must be generated from the current tower.
+
+Changing the tower must immediately change the worked solution.
+
+6. CALCULUS TAB
+
+Derivative
+
+Show the original tower.
+
+Change ONE variable.
+
+Animate the new tower.
+
+Show:
+
+original
+prediction
+actual
+difference
+
+Integral
+
+Animate the wind strips accumulating over the tower.
+
+Partial derivatives
+
+Freeze every variable except the selected one.
+
+7. OPTIMIZE TAB
+
+The optimizer must NEVER silently replace the user's tower.
+
+Buttons:
+
+Apply
+Reject
+Copy
+Try to Beat It
+Cancel
+
+must all work.
+
+Applying the computer design must be undoable.
+
+8. BROWSER TESTS
+
+Use real browser tests.
+
+Do not rely only on Vitest.
+
+Verify:
+
+- every tab opens
+- every tab contains live controls
+- every equation updates
+- every animation runs
+- no console errors
+- reload persistence
+- no placeholder text
+
+9. FINAL DELIVERABLE
+
+Provide:
+
+- screenshots of every tab
+- browser recording
+- changed-file list
+- exact test output
+- build output
+
+Stop after Task #28.
+
+Do not modify any other Engineering Kingdom project until Candy Tower is completely approved.
