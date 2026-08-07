@@ -90,19 +90,24 @@ test('Build tab: wind slider changes the SF badge', async ({ page }) => {
   await goToDemo(page);
   const sfBefore = await page.locator('[data-testid="safety-factor-display"]').textContent();
 
-  // Push wind to maximum via JS (drag doesn't work reliably in headless)
-  const slider = page.locator('input[type="range"]').first();
+  // Target the Build-tab wind slider explicitly via its testid.
+  // Using the React-compatible native-value-setter approach so React's
+  // controlled input sees the change and calls setWindForce.
+  const slider = page.locator('[data-testid="wind-slider"]');
   await expect(slider).toBeVisible();
   await slider.evaluate(el => {
     const inp = /** @type {HTMLInputElement} */ (el);
-    inp.value = inp.max;
+    // Must use the native value setter so React tracks the "changed" value
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    nativeSetter?.call(inp, inp.max);
     inp.dispatchEvent(new Event('input', { bubbles: true }));
     inp.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await page.waitForTimeout(600);
+  // Give React and the solver time to process the new wind force
+  await page.waitForTimeout(1500);
 
   const sfAfter = await page.locator('[data-testid="safety-factor-display"]').textContent();
-  // SF must change when wind goes to max — proves solver re-runs
+  // SF must change when wind goes from 2 kN → 5 kN
   expect(sfAfter).not.toBe(sfBefore);
 });
 
@@ -193,18 +198,21 @@ test('Test tab: Replay button appears after a simulation finishes', async ({ pag
   await goToDemo(page);
   await switchTab(page, 'tab-test');
 
-  await page.locator('text="Monkey Push"').first().click();
-  await page.waitForTimeout(200);
-  await page.locator('button:has-text("Play")').first().click();
+  // Use the Play button's own testid so the click is unambiguous.
+  // force: true bypasses any CSS pointer-events or overlay that might absorb the click.
+  const playBtn = page.locator('[data-testid="play-button"]');
+  await expect(playBtn).toBeVisible({ timeout: 5_000 });
+  await expect(playBtn).toBeEnabled({ timeout: 5_000 });
+  await playBtn.click({ force: true });
 
-  // Let the simulation run for 4 s — enough for the monkey to push and finish
-  await page.waitForTimeout(4_000);
+  // Verify isPlaying started — the play button should now be disabled
+  // (disabled when isPlaying=true, phase=safe, or phase=failed)
+  await expect(playBtn).toBeDisabled({ timeout: 3_000 });
 
-  // Replay button must appear after the run
-  const replayBtn = page.locator(
-    'button:has-text("Replay"), button:has-text("🎬"), button[aria-label*="Replay"]'
-  ).first();
-  await expect(replayBtn).toBeVisible({ timeout: 8_000 });
+  // hasRecording is set on the first recorded frame (~100ms after isPlaying=true).
+  // The simulation runs for 8s (RAMP_DURATION_S), then phase='safe'.
+  // The Replay button shows when hasRecording && !replayMode.
+  await expect(page.locator('[data-testid="replay-button"]')).toBeVisible({ timeout: 30_000 });
 });
 
 // ── 3. Math tab ───────────────────────────────────────────────────────────────
@@ -312,12 +320,39 @@ test('Optimize tab: Run Optimizer produces result buttons', async ({ page }) => 
 
   // Wait up to 20 s for the optimizer to finish; it must produce at least one result button.
   // The demo tower is over-built (SF 631) so the optimizer WILL find savings and show Apply/Reject.
+  // Use .first() to avoid strict-mode failure when both Apply and Reject render simultaneously.
   await expect(
-    page.locator('button:has-text("Apply"), button:has-text("Reject")')
+    page.locator('button:has-text("Apply"), button:has-text("Reject")').first()
   ).toBeVisible({ timeout: 20_000 });
 
   const body = await page.textContent('body');
   expect(body?.toLowerCase()).toMatch(/apply|reject/i);
+});
+
+// ── 6b. Optimize tab: Apply → Undo (R-31) ────────────────────────────────────
+
+test('Optimize tab: Apply is undoable (R-31)', async ({ page }) => {
+  await goToDemo(page);
+  await switchTab(page, 'tab-optimize');
+
+  const runBtn = page.locator('button:has-text("Run Optimizer")');
+  await expect(runBtn).toBeEnabled();
+  await runBtn.click();
+
+  // Demo tower is massively over-built (SF 631) so optimizer always finds savings.
+  const applyBtn = page.locator('button:has-text("Apply")').first();
+  await expect(applyBtn).toBeVisible({ timeout: 20_000 });
+  await applyBtn.click();
+  await page.waitForTimeout(300);
+
+  // Wait for the Apply to complete, then switch to Build tab
+  await page.waitForTimeout(500);
+  await switchTab(page, 'tab-build');
+
+  // Undo button must be present and enabled — proves Apply pushed to the undo stack
+  const undoBtn = page.locator('button:has-text("Undo")');
+  await expect(undoBtn).toBeVisible({ timeout: 5_000 });
+  await expect(undoBtn).toBeEnabled();
 });
 
 // ── 7. No unhandled JS errors on full tab-switch ──────────────────────────────

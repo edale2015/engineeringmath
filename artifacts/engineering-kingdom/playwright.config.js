@@ -27,7 +27,16 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: {
+        ...devices['Desktop Chrome'],
+        // Use the NixOS-wrapped Chromium which has correct system library paths.
+        // Playwright's bundled chrome-headless-shell fails with libgbm.so.1 missing
+        // in the Replit shell container; the nix chromium package is properly wrapped.
+        launchOptions: {
+          executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || 'chromium',
+          args: ['--no-sandbox', '--disable-setuid-sandbox'],
+        },
+      },
     },
   ],
 

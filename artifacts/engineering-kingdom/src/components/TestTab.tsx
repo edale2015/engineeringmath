@@ -2300,6 +2300,9 @@ export default function TestTab({ towerState }: TestTabProps) {
       {/* ── Toolbar ── */}
       <div className="flex items-center gap-1.5 flex-wrap">
         <button onClick={handlePlay}
+          data-testid="play-button"
+          data-phase={phase}
+          data-is-playing={isPlaying ? 'true' : 'false'}
           disabled={isPlaying || phase === 'failed' || phase === 'safe'}
           className="px-2.5 py-1.5 rounded-lg bg-green-500 text-white font-bold text-sm disabled:opacity-40 hover:bg-green-600 transition">
           Play

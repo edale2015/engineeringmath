@@ -688,10 +688,15 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
     ux: number, uy: number, px: number, py: number,
     angle: number, cx: number, cy: number,
   ) {
+    // Shared guard: degenerate members from the optimizer can have non-finite
+    // or extremely large len, which makes Math.floor(len/N) exceed V8's max
+    // array length (2^32-1) and crash with "Invalid array length".
+    if (!Number.isFinite(len) || len <= 0 || len > 10_000) return null;
+
     switch (matId) {
       case 'candy-cane': {
         // Diagonal white stripe bands across the bar
-        const stripeCount = Math.max(2, Math.floor(len / 18));
+        const stripeCount = Math.min(500, Math.max(2, Math.floor(len / 18)));
         return Array.from({ length: stripeCount }, (_, i) => {
           const t = (i + 0.5) / stripeCount;
           const sx = pA.x + ux * t * len;
@@ -707,8 +712,11 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
       }
       case 'chocolate': {
         // Perpendicular segment-divider lines
+        // Guard: non-finite, negative, or extremely large len would crash Array.from
+        // (V8 max array length is 2^32-1; also cap at 500 segments for any real member)
+        if (!Number.isFinite(len) || len <= 0) return null;
         const segCount = Math.max(1, Math.floor(len / 22));
-        if (segCount <= 1) return null;
+        if (segCount <= 1 || segCount > 500) return null;
         return Array.from({ length: segCount - 1 }, (_, i) => {
           const t = (i + 1) / segCount;
           const sx = pA.x + ux * t * len;
@@ -1515,6 +1523,7 @@ export default function TrussCanvas({ towerHook, onSolverResult, highlightedMath
         <div className="flex items-center gap-2 ml-auto">
           <span className="text-xs text-muted-foreground">🌬 Wind:</span>
           <input
+            data-testid="wind-slider"
             type="range" min={0} max={5000} step={100}
             value={windForce}
             onChange={e => setWindForce(Number(e.target.value))}
